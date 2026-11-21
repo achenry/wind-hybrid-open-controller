@@ -52,6 +52,22 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(
 sns.set_palette("Paired")
 
 
+def uses_external_normalization(model_key: str, model_config: dict) -> bool:
+    """Whether the ML model was trained on externally normalized data, i.e. whether whoc must
+    normalize its inputs and denormalize its outputs with the DataModule scaler params.
+
+    This mirrors wind_forecasting/run_scripts/run_model.py, which builds the training DataModule
+    with ``use_normalization = False if model == "tactis" else config["dataset"].get("normalize", True)``.
+    Previously this was inferred from the checkpoint's ``scaling`` hyperparameter, which is
+    unrelated (scaling is the model-internal GluonTS scaler) and is stored as the bool False by
+    tuning but the string "False" by training, so e.g. Informer/Autoformer/Spacetimeformer trained
+    with dataset.normalize=false were fed normalized inputs at test time.
+    """
+    if model_key == "tactis":
+        return False
+    return bool(model_config.get("dataset", {}).get("normalize", True))
+
+
 @dataclass
 class MLForecast(WindForecast):
     """Wind speed component forecasting using machine learning models."""
@@ -171,8 +187,7 @@ class MLForecast(WindForecast):
                 target_prefixes=["ws_horz", "ws_vert"],
                 feat_dynamic_real_prefixes=["nd_cos", "nd_sin"],
                 freq=checkpoint_hparams["freq_str"],  # Use original freq string
-                use_normalization=model_config_source["scaling"]
-                == "False",  # self.model_config["dataset"].get("normalize", True),
+                use_normalization=uses_external_normalization(self.model_key, self.model_config),
                 target_suffixes=self.model_config["dataset"]["target_turbine_ids"],
                 per_turbine_target=self.model_config["dataset"]["per_turbine_target"],
                 dtype=None,
@@ -323,6 +338,15 @@ class MLForecast(WindForecast):
             estimator = estimator_class(**estimator_kwargs)
             self.use_internal_scaling = estimator_kwargs["scaling"] and (
                 estimator_kwargs["scaling"] != "False"
+            )
+            # whether to (de)normalize inputs/outputs with the DataModule scaler params; must
+            # match how the training data was prepared, NOT the model-internal scaler
+            self.normalize_externally = uses_external_normalization(
+                self.model_key, self.model_config
+            )
+            logging.info(
+                f"{self.model_key}: external normalization = {self.normalize_externally}, "
+                f"internal scaling = {estimator_kwargs['scaling']}"
             )
 
             # TODO replace this with pytorch_dataloader?
@@ -508,8 +532,8 @@ class MLForecast(WindForecast):
             return_pl = True
 
         # normalize historic measurements
-        if not self.use_internal_scaling:
-            features = list(self.scaler_params["offset_"].keys())
+        features = list(self.scaler_params["offset_"].keys())
+        if self.normalize_externally:
             historic_measurements = historic_measurements.with_columns(
                 [
                     (pl.col(feat) - self.scaler_params["offset_"][feat])
@@ -595,7 +619,7 @@ class MLForecast(WindForecast):
             ).sort(by=["sample", "time"])
 
         # denormalize data using scaler_params
-        if not pred_df.is_empty() and not self.use_internal_scaling:
+        if not pred_df.is_empty() and self.normalize_externally:
             pred_df = pred_df.with_columns(
                 [
                     (pl.col(feat) * self.scaler_params["scale_"][feat])
@@ -690,7 +714,7 @@ class MLForecast(WindForecast):
         if historic_measurements.select(pl.len()).item() >= self.n_context:
             # normalize historic measurements ONLY IF NOT using internal scaling like tactis
             features = list(self.scaler_params["offset_"].keys())
-            if not self.use_internal_scaling:
+            if self.normalize_externally:
                 historic_measurements = historic_measurements.with_columns(
                     [
                         (pl.col(feat) - self.scaler_params["offset_"][feat])
@@ -801,7 +825,7 @@ class MLForecast(WindForecast):
                 ).sort(by=["time"])
 
             # denormalize data ONLY IF NOT using internal scaling like tactis
-            if not self.use_internal_scaling:
+            if self.normalize_externally:
                 pred_df = pred_df.with_columns(
                     [
                         (pl.col(f"loc_{col}") * self.scaler_params["scale_"][col])

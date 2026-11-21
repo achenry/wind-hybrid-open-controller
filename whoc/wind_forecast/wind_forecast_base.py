@@ -302,36 +302,42 @@ class WindForecast:
                 #     ex.max_workers = comm_size
 
                 logging.info(f"Running _get_output_data in parallel with {ex} max_cpus={max_cpus}.")
-                for ds in ds_list:
-                    dataset_splits[ds_type] = [
-                        ds for ds in ds_list if ds.shape[0] >= self.n_context + self.n_prediction
-                    ]
+                # BUGFIX: previously only the last split (leftover loop variable) was filtered
+                dataset_splits = {
+                    split: [ds for ds in ds_list if ds.shape[0] >= self.n_context + self.n_prediction]
+                    for split, ds_list in dataset_splits.items()
+                }
 
-                futures = []
-                for split, ds_list in dataset_splits.items():
-                    for output in self.outputs:
-                        futures.append(
-                            ex.submit(
-                                self._get_output_data,
-                                measurements=ds_list,
-                                output=output,
-                                split=split,
-                                reload=reload,
-                                scale=scale,
-                                return_data=False,
-                                dataset_hparams=dataset_hparams,
+                # BUGFIX: the input/output scalers are fitted on the TRAIN split only and then
+                # reused for val/test, so all train outputs must finish before val/test start.
+                for split_group in (["train"], [s for s in dataset_splits if s != "train"]):
+                    futures = []
+                    for split in split_group:
+                        if split not in dataset_splits:
+                            continue
+                        for output in self.outputs:
+                            futures.append(
+                                ex.submit(
+                                    self._get_output_data,
+                                    measurements=dataset_splits[split],
+                                    output=output,
+                                    split=split,
+                                    reload=reload,
+                                    scale=scale,
+                                    return_data=False,
+                                    dataset_hparams=dataset_hparams,
+                                )
                             )
-                        )
 
-                for f, fut in enumerate(futures):
-                    # logging.info(f"Calling result on {f}th future object in prepare_data.")
-                    fut.result()
+                    for f, fut in enumerate(futures):
+                        fut.result()
 
                 # logging.info("Calling result on future objects in prepare_data.")
                 # [fut.result() for fut in futures]
                 # logging.info("Finished calling result on future objects in prepare_data.")
         else:
-            for split, ds_list in dataset_splits.items():
+            # train first: val/test reuse the scalers fitted on train
+            for split, ds_list in sorted(dataset_splits.items(), key=lambda kv: kv[0] != "train"):
                 measurements = [
                     ds
                     for ds in ds_list
@@ -902,36 +908,55 @@ class WindForecast:
                 "Must provide measurements df and scale boolean and scaler_input/output paths to reload data in _get_output_data"
             )
             input_select = [f"{feat_type}_{self.idx2tid_mapping[t]}" for t in input_turbine_indices]
-            if isinstance(measurements, Iterable):
-                # X_all = []
-                # y_all = []
-                training_inputs_all = []
-                for d, ds in enumerate(measurements):
-                    # don't scale for single dataset, scale for all of them
-                    ds = ds.gather_every(self.n_prediction_interval)
+            if isinstance(measurements, pl.DataFrame):
+                measurements = [measurements]
 
-                    training_inputs_all.append(ds.select(input_select).to_numpy())
+            # BUGFIX: build the (context -> next value) windows separately for EACH continuity
+            # group and only then stack them. Previously the groups were stacked first, so every
+            # group boundary produced n_context windows whose inputs and target came from
+            # different, non-contiguous time series.
+            X_list, y_list = [], []
+            for d, ds in enumerate(measurements):
+                ds = ds.gather_every(self.n_prediction_interval)
+                group_inputs = ds.select(input_select).to_numpy()
+                if group_inputs.shape[0] <= self.n_context:
+                    continue
+                X_d, y_d = self._prepare_arrays(group_inputs, output_idx)
+                X_list.append(X_d)
+                y_list.append(y_d)
+                logging.info(f"Generated {d}th {split} data.")
 
-                    logging.info(f"Generated {d}th {split} data.")
-
-                # Concatenate all training inputs
-                training_inputs_all = np.vstack(training_inputs_all)
-
-            else:
-                training_inputs_all = ds.select(input_select).to_numpy()
-
-            X_all, y_all = self._prepare_arrays(training_inputs_all, output_idx)
+            if not X_list:
+                raise ValueError(
+                    f"No continuity group in the {split} split is longer than n_context={self.n_context} samples."
+                )
+            X_all, y_all = np.vstack(X_list), np.vstack(y_list)
 
             if scale:
-                logging.info(f"Fitting scaler for output {output} on all {split} data.")
-                X_all = self.scaler_input[output].fit_transform(X_all)
-                y_all = self.scaler_output[output].fit_transform(y_all)
+                if split == "train":
+                    logging.info(f"Fitting scaler for output {output} on all {split} data.")
+                    X_all = self.scaler_input[output].fit_transform(X_all)
+                    y_all = self.scaler_output[output].fit_transform(y_all)
 
-                logging.info(f"Saving scaler for output {output} on all {split} data.")
-                with open(scaler_input_save_path, "wb") as f:
-                    pickle.dump(self.scaler_input[output], f)
-                with open(scaler_output_save_path, "wb") as f:
-                    pickle.dump(self.scaler_output[output], f)
+                    logging.info(f"Saving scaler for output {output} fitted on {split} data.")
+                    with open(scaler_input_save_path, "wb") as f:
+                        pickle.dump(self.scaler_input[output], f)
+                    with open(scaler_output_save_path, "wb") as f:
+                        pickle.dump(self.scaler_output[output], f)
+                else:
+                    # BUGFIX: never fit on val/test. Previously val was fitted last and overwrote
+                    # the train scaler file, which was then saved with the model and used at test.
+                    if not (os.path.exists(scaler_input_save_path) and os.path.exists(scaler_output_save_path)):
+                        raise FileNotFoundError(
+                            f"Train scalers for output {output} not found at {scaler_input_save_path}; "
+                            f"prepare the train split before the {split} split."
+                        )
+                    with open(scaler_input_save_path, "rb") as f:
+                        self.scaler_input[output] = pickle.load(f)
+                    with open(scaler_output_save_path, "rb") as f:
+                        self.scaler_output[output] = pickle.load(f)
+                    X_all = self.scaler_input[output].transform(X_all)
+                    y_all = self.scaler_output[output].transform(y_all)
 
             data_shape = (X_all.shape[0], X_all.shape[1] + 1)
             fp = np.memmap(Xy_path, dtype="float32", mode="w+", shape=data_shape)
