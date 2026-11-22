@@ -20,6 +20,7 @@ from floris.flow_visualization import visualize_cut_plane
 
 from scipy.interpolate import LinearNDInterpolator
 from scipy.interpolate import interp1d
+from scipy.stats import circstd
 
 import logging
 
@@ -1192,6 +1193,97 @@ def aggregate_time_series_data(time_series_df, n_seeds):
     ].agg(["mean", "std"])
 
     return agg_df
+
+
+def compute_segment_wind_variability(time_series_df, segment_length_s=6 * 3600,
+                                     min_segment_frac=0.5, wind_dir_col="FreestreamWindDir"):
+    """Split every (case, wind seed) time series into distinct segments of `segment_length_s`,
+    and compute the variability (circular std, deg) of the true measured wind direction for
+    each (forecaster case, seed, segment) group.
+
+    Segments are aligned on the earliest Time of each wind seed, so the same segment index
+    covers the same stretch of wind for every forecaster/controller simulated on that seed.
+    Segments shorter than `min_segment_frac` * segment_length_s are dropped.
+
+    Returns (time_series_df with a "SegmentIdx" column, per-group variability DataFrame).
+    """
+    df = time_series_df.copy()
+    t0 = df.groupby("WindSeed")["Time"].transform("min")
+    df["SegmentIdx"] = ((df["Time"] - t0) // segment_length_s).astype(int)
+
+    group_keys = ["CaseFamily", "CaseName", "WindSeed", "SegmentIdx"]
+    seg_stats = df.groupby(group_keys).agg(
+        WindDirVariability=(wind_dir_col, lambda wd: circstd(wd.dropna(), high=360.0, low=0.0)),
+        SegmentDuration=("Time", lambda t: t.max() - t.min()),
+    )
+    seg_stats = seg_stats.loc[seg_stats["SegmentDuration"] >= min_segment_frac * segment_length_s]
+    df = df.join(seg_stats, on=group_keys, how="inner")
+    return df, seg_stats.reset_index()
+
+
+def assign_wind_variability_bins(seg_stats, n_bins=3, bin_labels=None):
+    """Bin the (seed, segment) pairs by wind-direction variability.
+
+    The true wind is identical for every case simulated on the same seed, so a segment's
+    variability is averaged over cases (and checked for consistency) and every case's copy of
+    that segment lands in the same bin -- required for comparisons relative to persistence.
+    Quantile bins keep a similar number of segments per bin.
+    """
+    per_segment = seg_stats.groupby(["WindSeed", "SegmentIdx"])["WindDirVariability"].agg(["mean", "std"])
+    if (per_segment["std"].fillna(0) > 1e-3).any():
+        logging.warning("Wind-direction variability differs between cases for the same seed/segment; "
+                        "check that all cases were run on identical wind inputs.")
+    if bin_labels is None:
+        bin_labels = ["Low", "Medium", "High"] if n_bins == 3 else [f"Bin{b}" for b in range(n_bins)]
+    per_segment["VariabilityBin"], edges = pd.qcut(per_segment["mean"], q=n_bins, labels=bin_labels,
+                                                    retbins=True)
+    logging.info("Wind-direction variability bin edges (deg): "
+                 + ", ".join(f"{l}: [{lo:.2f}, {hi:.2f}]" for l, lo, hi in zip(bin_labels, edges[:-1], edges[1:])))
+    return per_segment.rename(columns={"mean": "WindDirVariability"})[["WindDirVariability", "VariabilityBin"]], edges
+
+
+def aggregate_by_wind_variability(seg_time_series_df, segment_bins, case_config_df, config_cols, n_seeds):
+    """Aggregate farm power and yaw actuation per (forecaster case, variability bin), reusing
+    aggregate_time_series_data by encoding the bin into the CaseName index level."""
+    df = seg_time_series_df.join(segment_bins[["VariabilityBin"]], on=["WindSeed", "SegmentIdx"], how="inner")
+    df = df.reset_index()
+    df["CaseName"] = df["CaseName"].astype(str) + "|" + df["VariabilityBin"].astype(str)
+    df = df.set_index(["CaseFamily", "CaseName"])
+
+    bin_agg_df = aggregate_time_series_data(df, n_seeds)
+
+    # decode bin, re-attach controller/forecaster configuration (same layout as baseline_agg_df)
+    idx = bin_agg_df.index.to_frame(index=False)
+    idx[["CaseName", "VariabilityBin"]] = idx["CaseName"].str.split("|", n=1, expand=True)
+    bin_agg_df.index = pd.MultiIndex.from_frame(idx)
+    cfg = case_config_df[[(c, "") for c in config_cols]]
+    cfg.columns = cfg.columns.droplevel(1)
+    for col in config_cols:
+        bin_agg_df[(col, "")] = bin_agg_df.index.droplevel("VariabilityBin").map(cfg[col].to_dict())
+    bin_agg_df[("prediction_timedelta", "")] = pd.to_timedelta(bin_agg_df[("prediction_timedelta", "")])
+    return bin_agg_df
+
+
+def relative_to_persistence(bin_agg_df, metrics=("FarmPower", "YawAngleChangeAbs")):
+    """Percent change of each metric vs. the persistence baseline (PerfectForecast with zero
+    prediction time, static version of the same controller) within each variability bin --
+    the same baseline used in plot_agg_metrics_vs_forecaster."""
+    df = pd.DataFrame({
+        "VariabilityBin": bin_agg_df.index.get_level_values("VariabilityBin"),
+        "controller_class": bin_agg_df[("controller_class", "")].values,
+        "wind_forecast_class": bin_agg_df[("wind_forecast_class", "")].values,
+        "prediction_timedelta": pd.to_timedelta(bin_agg_df[("prediction_timedelta", "")].values),
+        **{m: bin_agg_df[(m, "mean")].values for m in metrics},
+    })
+    is_base = (df["wind_forecast_class"] == "PerfectForecast") & (df["prediction_timedelta"] == pd.Timedelta(0))
+    base = df.loc[is_base].set_index(["VariabilityBin", "controller_class"])[list(metrics)]
+    static_ctrl = df["controller_class"].str.replace("True", "False")
+    base_vals = base.reindex(pd.MultiIndex.from_arrays([df["VariabilityBin"], static_ctrl])).to_numpy()
+    rel = df.loc[~is_base].copy()
+    for m_i, m in enumerate(metrics):
+        rel[f"{m}ChangeVsPersistence_%"] = 100 * (df[m].to_numpy() - base_vals[:, m_i])[~is_base.to_numpy()] \
+            / base_vals[~is_base.to_numpy(), m_i]
+    return rel.sort_values(["VariabilityBin", "controller_class", "wind_forecast_class"])
 
 
 def plot_wind_field_ts(data_df, save_path, filter_func=None):

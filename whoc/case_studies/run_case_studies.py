@@ -38,6 +38,10 @@ from whoc.case_studies.process_case_studies import (
     write_case_family_time_series_data,
     read_case_family_time_series_data,
     aggregate_time_series_data,
+    compute_segment_wind_variability,
+    assign_wind_variability_bins,
+    aggregate_by_wind_variability,
+    relative_to_persistence,
     read_case_family_agg_data,
     write_case_family_agg_data,
     generate_outputs,
@@ -857,6 +861,38 @@ if __name__ == "__main__":
                 baseline_agg_df.loc[ml_cond, "wind_forecast_class"] = (
                     baseline_agg_df.loc[ml_cond, "model_key"].str.capitalize() + "Forecast"
                 ).values
+
+                # Results per wind-direction variability bin of 6-hour segments, vs. persistence
+                variability_dir = os.path.join(args.save_dir, "wind_variability")
+                os.makedirs(variability_dir, exist_ok=True)
+
+                # rename ML forecasters in the time-series frame too (the existing code only does it for agg_df)
+                ml_cond_ts = baseline_time_df["wind_forecast_class"] == "MLForecast"
+                baseline_time_df.loc[ml_cond_ts, "wind_forecast_class"] = (
+                    baseline_time_df.loc[ml_cond_ts, "model_key"].str.capitalize() + "Forecast")
+
+                seg_time_df, seg_stats = compute_segment_wind_variability(baseline_time_df, segment_length_s=6 * 3600)
+                segment_bins, bin_edges = assign_wind_variability_bins(seg_stats, n_bins=3)
+                seg_stats.to_csv(os.path.join(variability_dir, "segment_wind_variability.csv"), index=False)
+                segment_bins.to_csv(os.path.join(variability_dir, "segment_variability_bins.csv"))
+
+                bin_agg_df = aggregate_by_wind_variability(seg_time_df, segment_bins, baseline_agg_df,
+                                                           config_cols, n_seeds=args.n_seeds)
+                # same controller naming as ml_baseline_agg_df / other_baseline_agg_df above
+                bin_agg_df[("controller_class", "")] = (bin_agg_df[("controller_class", "")]
+                                                        + bin_agg_df[("uncertain", "")].astype(str))
+
+                rel_df = relative_to_persistence(bin_agg_df)
+                rel_df.to_csv(os.path.join(variability_dir, "relative_to_persistence_by_variability.csv"), index=False)
+                logging.info(f"Farm power / yaw actuation vs. persistence by wind variability:\n{rel_df}")
+
+                # reuse the existing figure for each bin
+                for var_bin in segment_bins["VariabilityBin"].cat.categories:
+                    bin_dir = os.path.join(variability_dir, f"{var_bin}_variability")
+                    os.makedirs(bin_dir, exist_ok=True)
+                    plot_agg_metrics_vs_forecaster(
+                        bin_agg_df.xs(var_bin, level="VariabilityBin", drop_level=True).sort_index(),
+                        save_dir=bin_dir, controller_labels=controller_labels)
 
                 # Filter data for the two forecast types
                 forecasters_agg_df = baseline_agg_df.loc[
