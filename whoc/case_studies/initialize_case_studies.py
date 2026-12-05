@@ -1333,6 +1333,7 @@ def initialize_simulations(
     multiprocessor,
     whoc_config,
     base_model_config=None,
+    case_overrides=None,
 ):
     """_summary_
 
@@ -1749,6 +1750,16 @@ def initialize_simulations(
     input_filenames = []
     for case_study_key in case_study_keys:
         input_df = []
+
+        # command-line overrides (run_case_studies.py --case_override KEY=VALUE): replace the
+        # values of a setting the family already defines, keeping its group structure
+        for key, value in (case_overrides or {}).items():
+            if key in case_studies[case_study_key]:
+                n_vals = len(case_studies[case_study_key][key]["vals"])
+                case_studies[case_study_key][key]["vals"] = [value] * n_vals
+                logging.info(f"Overriding {key} = {value} for case family {case_study_key}.")
+            else:
+                logging.warning(f"Case override {key} is not a setting of case family {case_study_key}; ignored.")
 
         group_val_lengths = defaultdict(list)
         for k, v in case_studies[case_study_key].items():

@@ -1,0 +1,123 @@
+#!/bin/bash
+# CPU pipeline on Kestrel for the baseline forecasters, all on the low-pass filtered unsmoothed
+# AWAKEN data (same data and result folders as run_pipeline_ml_gpu_kestrel.sh):
+#
+#   0. filtered data  wind-forecasting/.../filter_wind_components.py (only if the parquet is missing)
+#   1. SVR config     copy of training_inputs_kestrel_awaken_pred_smoothed_svr.yaml with
+#                     data_path -> filtered parquet, normalization consts -> unsmoothed, and
+#                     run_name -> <run_name>_lpf<T>s (new Optuna study and new SVR model folder)
+#   2. SVR tuning     run_tuning_kestrel.sh svr <config>
+#   3. SVR training   run_training_kestrel.sh svr <config> --retrain_models
+#   4. validation I   run_wind_forecasting_cpu.sh <config>  (kf, persistence, sf, svr)
+#   5. validation II  bash_script_kestrel_cpu.sh <config>   case families 19 (SVR, spatial filter,
+#                     persistence, perfect), 20 (Kalman filter), 22 (perfect), 23 (persistence
+#                     baseline for the "relative to persistence" results), with
+#                     -co model_config_path=<config> -co use_lut_filtered_wind_mag=false, the same
+#                     30 continuity groups as the GPU case studies, and <config> as -mcnf so the
+#                     simulated wind is the filtered data
+#
+# Each step waits for the previous one (tuning -> training uses afterany, because the tuning job
+# normally ends at its time limit; everything else afterok).
+#
+# Usage (Kestrel login node):
+#   bash run_pipeline_baselines_cpu_kestrel.sh
+#   DRY_RUN=1 bash run_pipeline_baselines_cpu_kestrel.sh    # print every sbatch command, submit nothing
+#   SKIP_TUNING=1 ...                                        # train with an existing ..._lpf<T>s study
+#
+# Environment variables (defaults in brackets):
+#   WF_ROOT, WHOC_ROOT, FILTER_TIME_CONST, VAL_SAVE_DIR, CASE_SAVE_DIR  as in run_pipeline_ml_gpu_kestrel.sh
+#   CASE_IDS           case families for validation II [19 20 22 23]
+#   SKIP_TUNING=1      skip step 2
+
+set -euo pipefail
+
+WF_ROOT=${WF_ROOT:-$HOME/toolboxes/wind_forecasting_env/wind-forecasting}
+WHOC_ROOT=${WHOC_ROOT:-$HOME/toolboxes/wind_forecasting_env/wind-hybrid-open-controller}
+FILTER_TIME_CONST=${FILTER_TIME_CONST:-30}
+TAG=lpf${FILTER_TIME_CONST}s
+VAL_SAVE_DIR=${VAL_SAVE_DIR:-/projects/awaken/ahenry/wind_forecasting/logging/${TAG}}
+CASE_SAVE_DIR=${CASE_SAVE_DIR:-/projects/awaken/ahenry/whoc/floris_case_studies_${TAG}/}
+CASE_IDS=${CASE_IDS:-"19 20 22 23"}
+CGS='10,32,566,578,636,645,646,660,664,666,672,673,674,677,679,683,685,710,719,742,745,746,752,753,759,760,777,779,1010,1180'
+FIX_BRANCH=fix/critical-forecasting-bugs
+CFG_DIR=${WF_ROOT}/config/training
+OUT_CFG_DIR=${CFG_DIR}/kestrel_fixes
+SVR_SRC=${CFG_DIR}/training_inputs_kestrel_awaken_pred_smoothed_svr.yaml
+UNSMOOTHED_REF=${CFG_DIR}/training_inputs_kestrel_awaken_pred_unsmoothed.yaml
+FILTER_SCRIPT=${WF_ROOT}/wind_forecasting/preprocessing/filter_wind_components.py
+SVR_CFG=${OUT_CFG_DIR}/training_inputs_kestrel_awaken_pred_svr_${TAG}.yaml
+
+for repo in "${WF_ROOT}" "${WHOC_ROOT}"; do
+    branch=$(git -C "${repo}" branch --show-current)
+    if [ "${branch}" != "${FIX_BRANCH}" ]; then
+        echo "ERROR: ${repo} is on '${branch}', expected '${FIX_BRANCH}'" >&2
+        exit 1
+    fi
+done
+mkdir -p "${VAL_SAVE_DIR}" "${CASE_SAVE_DIR}" "${OUT_CFG_DIR}"
+
+submit() {  # submit <sbatch args...>; prints the job id
+    if [ "${DRY_RUN:-0}" = "1" ]; then
+        printf 'DRY_RUN: (cd %q &&' "$PWD" >&2; printf ' %q' sbatch "$@" >&2; echo ")" >&2
+        echo "DRYRUN_$RANDOM"
+    else
+        sbatch --parsable "$@"
+    fi
+}
+dep() { [ -n "$2" ] && echo "--dependency=$1:$2"; }  # dep afterok <jid> -> --dependency=... (or nothing)
+
+set +u; module purge; ml PrgEnv-intel mamba; mamba activate wind_forecasting_env; set -u
+
+# 0) filtered data
+read -r UNSMOOTHED_DATA UNSMOOTHED_CONSTS < <(python -c "import yaml,sys; d=yaml.safe_load(open(sys.argv[1]))['dataset']; print(d['data_path'], d['normalization_consts_path'])" "${UNSMOOTHED_REF}")
+FILTERED_DATA=$(python "${FILTER_SCRIPT}" --input "${UNSMOOTHED_DATA}" --time_const "${FILTER_TIME_CONST}" --print_output_path)
+FILTER_JID=""
+if [ ! -f "${FILTERED_DATA}" ]; then
+    FILTER_JID=$(submit --account=awaken --job-name="filter_wind_${TAG}" --time=04:00:00 --nodes=1 \
+        --ntasks=1 --cpus-per-task=16 --mem=200G --output="${OUT_CFG_DIR}/filter_wind_%j.out" \
+        --wrap="bash -lc 'module purge; ml PrgEnv-intel mamba; mamba activate wind_forecasting_env; python ${FILTER_SCRIPT} --input ${UNSMOOTHED_DATA} --output ${FILTERED_DATA} --time_const ${FILTER_TIME_CONST}'")
+    echo "=== 0) filtering job ${FILTER_JID} -> ${FILTERED_DATA}"
+else
+    echo "=== 0) filtered data exists: ${FILTERED_DATA}"
+fi
+
+# 1) SVR config on the filtered data
+python - "${SVR_SRC}" "${SVR_CFG}" "${FILTERED_DATA}" "${UNSMOOTHED_CONSTS}" "${TAG}" <<'EOF'
+import sys, yaml
+src_path, out_path, data_path, consts_path, tag = sys.argv[1:]
+cfg = yaml.safe_load(open(src_path))
+cfg["dataset"]["data_path"] = data_path
+cfg["dataset"]["normalization_consts_path"] = consts_path
+cfg["experiment"]["run_name"] = f"{cfg['experiment']['run_name']}_{tag}"
+with open(out_path, "w") as fp:
+    fp.write(f"# Generated from {src_path} by run_pipeline_baselines_cpu_kestrel.sh\n")
+    yaml.safe_dump(cfg, fp, sort_keys=False)
+print(f"=== 1) SVR config {out_path} (run_name {cfg['experiment']['run_name']})")
+EOF
+
+cd "${WHOC_ROOT}/whoc/wind_forecast/run_scripts"
+# 2) SVR tuning
+TUNE_JID=""
+if [ "${SKIP_TUNING:-0}" != "1" ]; then
+    TUNE_JID=$(submit $(dep afterok "${FILTER_JID}") --job-name="tune_svr_${TAG}" run_tuning_kestrel.sh svr "${SVR_CFG}")
+    echo "=== 2) SVR tuning job ${TUNE_JID}"
+fi
+
+# 3) SVR training (fresh models; tuning job usually ends at its time limit -> afterany)
+if [ -n "${TUNE_JID}" ]; then TRAIN_DEP=$(dep afterany "${TUNE_JID}"); else TRAIN_DEP=$(dep afterok "${FILTER_JID}"); fi
+TRAIN_JID=$(submit ${TRAIN_DEP} --job-name="train_svr_${TAG}" run_training_kestrel.sh svr "${SVR_CFG}" --retrain_models)
+echo "=== 3) SVR training job ${TRAIN_JID}"
+
+# 4) validation I: kf, persistence, sf, svr
+V1_JID=$(submit --dependency="afterok:${TRAIN_JID}" --job-name="val1_baselines_${TAG}" \
+    --export="ALL,MODELS=kf persistence sf svr,SAVE_DIR=${VAL_SAVE_DIR}" \
+    run_wind_forecasting_cpu.sh "${SVR_CFG}")
+echo "=== 4) validation I job ${V1_JID} -> ${VAL_SAVE_DIR}/validation_results"
+
+# 5) validation II: case studies
+cd "${WHOC_ROOT}/whoc/case_studies"
+V2_JID=$(submit --dependency="afterok:${TRAIN_JID}" --job-name="val2_baselines_${TAG}" \
+    --export="ALL,CASE_IDS=${CASE_IDS},SAVE_DIR=${CASE_SAVE_DIR}" \
+    bash_script_kestrel_cpu.sh "${SVR_CFG}" \
+    -co "model_config_path=${SVR_CFG}" -co "use_lut_filtered_wind_mag=false" -cgs "${CGS}")
+echo "=== 5) validation II job ${V2_JID} (case families ${CASE_IDS}) -> ${CASE_SAVE_DIR}"

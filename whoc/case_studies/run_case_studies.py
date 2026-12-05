@@ -121,8 +121,25 @@ if __name__ == "__main__":
     parser.add_argument("-dcnf", "--data_config", type=str, required=False, default="")
     parser.add_argument("-wcnf", "--whoc_config", type=str, required=True)
     parser.add_argument("-rl", "--ram_limit", type=int, required=False, default=75)
+    parser.add_argument(
+        "-co",
+        "--case_override",
+        action="append",
+        default=[],
+        metavar="KEY=VALUE",
+        help="Override a case-family setting for every selected family that defines it, e.g. "
+        "-co model_config_path=/path/to/config.yaml -co use_lut_filtered_wind_mag=false. "
+        "VALUE is parsed as YAML. Can be repeated.",
+    )
 
     args = parser.parse_args()
+
+    case_overrides = {}
+    for item in args.case_override:
+        key, sep, value = item.partition("=")
+        if not sep:
+            raise ValueError(f"--case_override expects KEY=VALUE, got '{item}'")
+        case_overrides[key.strip()] = yaml.safe_load(value)
     args.case_ids = [int(i) for i in args.case_ids]
 
     # os.environ["PYOPTSPARSE_REQUIRE_MPI"] = "false"
@@ -197,6 +214,7 @@ if __name__ == "__main__":
             multiprocessor=args.multiprocessor,
             whoc_config=whoc_config,
             base_model_config=model_config,
+            case_overrides=case_overrides,
         )
         logging.info(f"Resetting args.n_seeds to {len(wind_field_ts)}")
         args.n_seeds = len(wind_field_ts)

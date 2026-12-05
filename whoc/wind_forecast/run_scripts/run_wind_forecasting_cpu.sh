@@ -26,8 +26,11 @@ echo "SLURM_NTASKS_PER_NODE=${SLURM_NTASKS_PER_NODE}"
 echo "=== ENVIRONMENT ==="
 module list
 
-export MODELS="kf persistence sf svr"
-export MODEL_CONFIG_PATH="$HOME/toolboxes/wind_forecasting_env/wind-forecasting/config/training/training_inputs_kestrel_awaken_pred_smoothed_svr.yaml"
+# usage: sbatch [--export=ALL,MODELS="kf persistence sf svr",SAVE_DIR=...] run_wind_forecasting_cpu.sh [model_config] [extra run_forecaster_validation.py flags]
+export MODELS=${MODELS:-"kf persistence sf svr"}
+export MODEL_CONFIG_PATH=${1:-"$HOME/toolboxes/wind_forecasting_env/wind-forecasting/config/training/training_inputs_kestrel_awaken_pred_smoothed_svr.yaml"}
+export SAVE_DIR=${SAVE_DIR:-/projects/awaken/ahenry/wind_forecasting/logging}
+export EXTRA_FLAGS="${@:2}"
 export DATA_CONFIG_PATH="$HOME/toolboxes/wind_forecasting_env/wind-forecasting/config/preprocessing/preprocessing_inputs_kestrel_awaken_new.yaml"
 
 #export N_PROCESSES=13
@@ -60,6 +63,6 @@ mamba activate wind_forecasting_env
 python ../run_forecaster_validation.py --ram_limit 65 --model ${MODELS} --model_config ${MODEL_CONFIG_PATH} --data_config ${DATA_CONFIG_PATH} \
 						--run_name baseline_forecasters --max_splits 30 \
 						--simulation_timestep 1 \
-						--save_dir /projects/awaken/ahenry/wind_forecasting/logging --multiprocessor cf --prediction_type distribution \
-						 --use_trained_models --run_validation --run_processing --rerun_validation #--max_steps 1600 --rerun_validation
+						--save_dir ${SAVE_DIR} --multiprocessor cf --prediction_type distribution \
+						 --use_trained_models --run_validation --run_processing --rerun_validation ${EXTRA_FLAGS} #--max_steps 1600 --rerun_validation
 

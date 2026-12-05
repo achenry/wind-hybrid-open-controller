@@ -33,6 +33,7 @@ echo "=== ENVIRONMENT ==="
 module list
 
 export MODEL_CONFIG_PATH=$2
+export EXTRA_FLAGS="${@:3}"  # e.g. --retrain_models --regenerate_data
 export DATA_CONFIG_PATH="/home/ahenry/toolboxes/wind_forecasting_env/wind-forecasting/config/preprocessing/preprocessing_inputs_kestrel_awaken_new.yaml"
 export TARGET_TURBINE_IDX_FLAG="" #"--target_turbine_indices 74 73 4"
 
@@ -54,7 +55,7 @@ echo "=== STARTING TRAINING ==="
 date +"%Y-%m-%d %H:%M:%S"
 cd ..
 python tuning.py --model ${MODEL} --model_config ${MODEL_CONFIG_PATH} --data_config ${DATA_CONFIG_PATH} \
-		--multiprocessor cf --seed ${WORKER_SEED} --mode train $TARGET_TURBINE_IDX_FLAG --use_tuned_params #--regenerate_data  --limit_train_val 0.25
+		--multiprocessor cf --seed ${WORKER_SEED} --mode train $TARGET_TURBINE_IDX_FLAG --use_tuned_params ${EXTRA_FLAGS} #--regenerate_data  --limit_train_val 0.25
 
 date +"%Y-%m-%d %H:%M:%S"
 echo "=== TRAINING COMPLETED ==="

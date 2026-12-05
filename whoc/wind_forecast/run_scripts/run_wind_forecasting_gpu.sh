@@ -5,15 +5,6 @@
 #SBATCH --nodes=1
 ##SBATCH --time=01:00:00
 ##SBATCH --partition=debug
-<<<<<<< HEAD
-#SBATCH --ntasks-per-node=1
-#SBATCH --gres=gpu:1
-#SBATCH --mem-per-cpu=20G
-#SBATCH --time=72:00:00
-#SBATCH --ntasks-per-node=8
-#SBATCH --gres=gpu:4
-##SBATCH --mem-per-cpu=60G
-=======
 ##SBATCH --ntasks-per-node=1
 ##SBATCH --gres=gpu:1
 ##SBATCH --mem-per-cpu=20G
@@ -21,7 +12,6 @@
 #SBATCH --ntasks-per-node=8
 #SBATCH --gres=gpu:4
 #SBATCH --mem-per-cpu=60G
->>>>>>> 2372f0419e44837f6935b32f19bd31a7e225e0c2
 # salloc --partition=debug --gres=gpu:2 --ntasks-per-node=2 --time=01:00:00 --mem-per-cpu=85G --account=awaken
 
 # Print environment info
@@ -43,8 +33,11 @@ module list
 # export MODELS="informer autoformer spacetimeformer tactis"
 #export MODEL_CONFIG_PATH="$HOME/toolboxes/wind_forecasting_env/wind-forecasting/config/training/training_inputs_kestrel_awaken_pred60.yaml $HOME/toolboxes/wind_forecasting_env/wind-forecasting/config/training/training_inputs_kestrel_awaken_pred300.yaml"
 
+# usage: sbatch [--export=ALL,SAVE_DIR=...] run_wind_forecasting_gpu.sh <model> <model_config> [extra run_forecaster_validation.py flags]
 export MODELS=$1
 export MODEL_CONFIG_PATH=$2
+export SAVE_DIR=${SAVE_DIR:-/projects/awaken/ahenry/wind_forecasting/logging}
+export EXTRA_FLAGS="${@:3}"
 export DATA_CONFIG_PATH="$HOME/toolboxes/wind_forecasting_env/wind-forecasting/config/preprocessing/preprocessing_inputs_kestrel_awaken_new.yaml"
 
 #echo "MODELS=${MODELS}"
@@ -79,8 +72,4 @@ export CUDA_VISIBLE_DEVICES=$(seq -s, 0 $(($n_devices-1)))
 #echo "Using GPUs ${CUDA_VISIBLE_DEVICES}"
 
 # taskset -c $start_core-$end_core 
-<<<<<<< HEAD
-python ../run_forecaster_validation.py --model ${MODELS} --run_name ml --model_config ${MODEL_CONFIG_PATH} --data_config ${DATA_CONFIG_PATH} --simulation_timestep 1 --save_dir /projects/awaken/ahenry/wind_forecasting/logging --checkpoint latest --multiprocessor cf --prediction_type distribution --use_trained_models --max_splits 30 --run_processing --rerun_validation --run_validation
-=======
-python ../run_forecaster_validation.py --model ${MODELS} --model_config ${MODEL_CONFIG_PATH} --data_config ${DATA_CONFIG_PATH} --run_name ml --simulation_timestep 1 --save_dir /projects/awaken/ahenry/wind_forecasting/logging --checkpoint latest --multiprocessor cf --prediction_type distribution --use_trained_models --max_splits 30 --run_processing --run_validation -cgs '10,32,566,578,636,645,646,660,664,666,672,673,674,677,679,683,685,710,719,742,745,746,752,753,759,760,777,779,1010,1180'
->>>>>>> 2372f0419e44837f6935b32f19bd31a7e225e0c2
+python ../run_forecaster_validation.py --model ${MODELS} --model_config ${MODEL_CONFIG_PATH} --data_config ${DATA_CONFIG_PATH} --run_name ml --simulation_timestep 1 --save_dir ${SAVE_DIR} --checkpoint latest --multiprocessor cf --prediction_type distribution --use_trained_models --max_splits 30 --run_processing --run_validation --rerun_validation -cgs '10,32,566,578,636,645,646,660,664,666,672,673,674,677,679,683,685,710,719,742,745,746,752,753,759,760,777,779,1010,1180' ${EXTRA_FLAGS}

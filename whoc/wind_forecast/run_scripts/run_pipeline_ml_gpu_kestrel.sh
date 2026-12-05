@@ -1,0 +1,90 @@
+#!/bin/bash
+# GPU pipeline on Kestrel for Informer, Autoformer, Spacetimeformer and TACTiS, all on the low-pass
+# filtered unsmoothed AWAKEN data:
+#
+#   1. retraining   wind-forecasting/.../train_latest_configs_kestrel.sh --filtered
+#                   (most recent config + checkpoint hyperparameters per model, fixes branch)
+#   2. validation I run_wind_forecasting_gpu.sh <model> <generated config>   (run_forecaster_validation.py)
+#   3. validation II bash_script_kestrel_gpu.sh <case idx> <generated config> (run_case_studies.py)
+#                   case families 15 informer, 16 autoformer, 17 spacetimeformer, 18 tactis, with
+#                   -co model_config_path=<generated config>
+#                   -co model_checkpoint=latest  (family 18 otherwise points at the old Storm TACTiS file)
+#                   -co use_lut_filtered_wind_mag=false
+#                   -rrs, and the generated config as -mcnf, so the simulated wind is the filtered data
+#
+# "latest" means the newest checkpoint under <log_dir>/<project_name>_<model>; the generated configs
+# have a project_name ending in _fixes_lpf<T>s, so that folder only holds checkpoints from step 1.
+# Steps 2 and 3 start when the model's training job ends (afterany: a 200-epoch run may hit the
+# 48 h limit, in which case the latest checkpoint is used). Results go to separate folders
+# (VAL_SAVE_DIR, CASE_SAVE_DIR) so nothing from the earlier runs is overwritten.
+# The CPU counterpart is run_pipeline_baselines_cpu_kestrel.sh (same folders, same filtered data).
+#
+# Usage (Kestrel login node, from anywhere):
+#   bash run_pipeline_ml_gpu_kestrel.sh                     # all four models
+#   bash run_pipeline_ml_gpu_kestrel.sh informer tactis     # subset
+#   DRY_RUN=1 bash run_pipeline_ml_gpu_kestrel.sh           # print every sbatch command, submit nothing
+#
+# Environment variables (defaults in brackets):
+#   WF_ROOT            wind-forecasting checkout           [$HOME/toolboxes/wind_forecasting_env/wind-forecasting]
+#   WHOC_ROOT          wind-hybrid-open-controller checkout [$HOME/toolboxes/wind_forecasting_env/wind-hybrid-open-controller]
+#   FILTER_TIME_CONST  low-pass filter time constant in s   [30]
+#   VAL_SAVE_DIR       validation I results                [/projects/awaken/ahenry/wind_forecasting/logging/lpf<T>s]
+#   CASE_SAVE_DIR      validation II results               [/projects/awaken/ahenry/whoc/floris_case_studies_lpf<T>s/]
+#   CKPT_LOG_DIR, EXTRACT_SCRIPT  passed through to train_latest_configs_kestrel.sh
+
+set -euo pipefail
+
+WF_ROOT=${WF_ROOT:-$HOME/toolboxes/wind_forecasting_env/wind-forecasting}
+WHOC_ROOT=${WHOC_ROOT:-$HOME/toolboxes/wind_forecasting_env/wind-hybrid-open-controller}
+FILTER_TIME_CONST=${FILTER_TIME_CONST:-30}
+TAG=lpf${FILTER_TIME_CONST}s
+VAL_SAVE_DIR=${VAL_SAVE_DIR:-/projects/awaken/ahenry/wind_forecasting/logging/${TAG}}
+CASE_SAVE_DIR=${CASE_SAVE_DIR:-/projects/awaken/ahenry/whoc/floris_case_studies_${TAG}/}
+FIX_BRANCH=fix/critical-forecasting-bugs
+MODELS=("$@")
+[ ${#MODELS[@]} -eq 0 ] && MODELS=(informer autoformer spacetimeformer tactis)
+declare -A CASE_IDX=([informer]=15 [autoformer]=16 [spacetimeformer]=17 [tactis]=18)
+
+for repo in "${WF_ROOT}" "${WHOC_ROOT}"; do
+    branch=$(git -C "${repo}" branch --show-current)
+    if [ "${branch}" != "${FIX_BRANCH}" ]; then
+        echo "ERROR: ${repo} is on '${branch}', expected '${FIX_BRANCH}'" >&2
+        exit 1
+    fi
+done
+mkdir -p "${VAL_SAVE_DIR}" "${CASE_SAVE_DIR}"
+
+submit() {  # submit <sbatch args...>; prints the job id
+    if [ "${DRY_RUN:-0}" = "1" ]; then
+        printf 'DRY_RUN: (cd %q &&' "$PWD" >&2; printf ' %q' sbatch "$@" >&2; echo ")" >&2
+        echo "DRYRUN_$RANDOM"
+    else
+        sbatch --parsable "$@"
+    fi
+}
+
+# 1) retraining on the filtered data
+JOBIDS_FILE=$(mktemp)
+trap 'rm -f "${JOBIDS_FILE}"' EXIT
+echo "=== 1) training (${MODELS[*]}) on ${TAG} data"
+FILTERED_DATA=1 FILTER_TIME_CONST=${FILTER_TIME_CONST} JOBIDS_FILE=${JOBIDS_FILE} WF_ROOT=${WF_ROOT} \
+    bash "${WF_ROOT}/wind_forecasting/run_scripts/train_scripts/train_latest_configs_kestrel.sh" "${MODELS[@]}"
+
+# 2) + 3) validation I and II after each model's training job
+while read -r m train_jid cfg; do
+    echo "=== ${m}: training job ${train_jid}, config ${cfg}"
+
+    cd "${WHOC_ROOT}/whoc/wind_forecast/run_scripts"
+    v1=$(submit --dependency="afterany:${train_jid}" --job-name="val1_${m}_${TAG}" \
+                --export="ALL,SAVE_DIR=${VAL_SAVE_DIR}" \
+                run_wind_forecasting_gpu.sh "${m}" "${cfg}")
+    echo "    validation I : job ${v1} -> ${VAL_SAVE_DIR}/validation_results"
+
+    cd "${WHOC_ROOT}/whoc/case_studies"
+    v2=$(submit --dependency="afterany:${train_jid}" --job-name="val2_${m}_${TAG}" \
+                --export="ALL,SAVE_DIR=${CASE_SAVE_DIR}" \
+                bash_script_kestrel_gpu.sh "${CASE_IDX[$m]}" "${cfg}" \
+                -co "model_config_path=${cfg}" -co "model_checkpoint=latest" \
+                -co "use_lut_filtered_wind_mag=false" -rrs)
+    echo "    validation II: job ${v2} (case family ${CASE_IDX[$m]}) -> ${CASE_SAVE_DIR}"
+done < "${JOBIDS_FILE}"
