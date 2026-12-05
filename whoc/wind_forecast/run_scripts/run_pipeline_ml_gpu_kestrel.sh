@@ -1,6 +1,7 @@
 #!/bin/bash
 #SBATCH --job-name=pipeline_ml_gpu
 #SBATCH --account=ssc
+#SBATCH --partition=gpu-h100s
 #SBATCH --gres=gpu:1
 #SBATCH --time=00:30:00
 #SBATCH --nodes=1
@@ -33,15 +34,23 @@
 # (VAL_SAVE_DIR, CASE_SAVE_DIR) so nothing from the earlier runs is overwritten.
 # The CPU counterpart is run_pipeline_baselines_cpu_kestrel.sh (same folders, same filtered data).
 #
+# Partitions: training gpu-h100 (48 h), validation I/II gpu-h100l (72/96 h), this
+# submitter gpu-h100s. Each model trains with DDP on all 4 GPUs of its own node (GPUS_ALL /
+# GPUS_<MODEL> to change), so the four models train in parallel on four nodes.
+# Case family 23 (perfect0, the persistence baseline) runs at the start of the CPU pipeline.
+#
 # Usage (Kestrel login node, from anywhere):
 #   bash run_pipeline_ml_gpu_kestrel.sh                     # all four models
 #   bash run_pipeline_ml_gpu_kestrel.sh informer tactis     # subset
 #   DRY_RUN=1 bash run_pipeline_ml_gpu_kestrel.sh           # print every sbatch command, submit nothing
+#   TEST_RUN=1 sbatch run_pipeline_ml_gpu_kestrel.sh        # 4-GPU smoke test: 1 short epoch per model, no validation
 #
 # Environment variables (defaults in brackets):
 #   WF_ROOT            wind-forecasting checkout           [$HOME/toolboxes/wind_forecasting_env/wind-forecasting]
 #   WHOC_ROOT          wind-hybrid-open-controller checkout [$HOME/toolboxes/wind_forecasting_env/wind-hybrid-open-controller]
 #   FILTER_TIME_CONST  low-pass filter time constant in s   [30]
+#   VAL_PARTITION      validation I/II partition           [gpu-h100l]
+#   GPUS_ALL, GPUS_<MODEL>, TRAIN_PARTITION  passed through to train_latest_configs_kestrel.sh
 #   VAL_SAVE_DIR       validation I results                [/projects/awaken/ahenry/wind_forecasting/logging/lpf<T>s]
 #   CASE_SAVE_DIR      validation II results               [/projects/awaken/ahenry/whoc/floris_case_studies_lpf<T>s/]
 #   CKPT_LOG_DIR, EXTRACT_SCRIPT  passed through to train_latest_configs_kestrel.sh
@@ -65,6 +74,7 @@ FIX_BRANCH=fix/critical-forecasting-bugs
 MODELS=("$@")
 [ ${#MODELS[@]} -eq 0 ] && MODELS=(informer autoformer spacetimeformer tactis)
 declare -A CASE_IDX=([informer]=15 [autoformer]=16 [spacetimeformer]=17 [tactis]=18)
+VAL_PARTITION=${VAL_PARTITION:-gpu-h100l}   # validation I (72 h) and II (96 h) run > 2 days
 
 for repo in "${WF_ROOT}" "${WHOC_ROOT}"; do
     branch=$(git -C "${repo}" branch --show-current)
@@ -91,19 +101,25 @@ echo "=== 1) training (${MODELS[*]}) on ${TAG} data"
 FILTERED_DATA=1 NO_FILTER_JOB=1 FILTER_TIME_CONST=${FILTER_TIME_CONST} JOBIDS_FILE=${JOBIDS_FILE} WF_ROOT=${WF_ROOT} \
     bash "${WF_ROOT}/wind_forecasting/run_scripts/train_scripts/train_latest_configs_kestrel.sh" "${MODELS[@]}"
 
+if [ "${TEST_RUN:-0}" = "1" ]; then
+    echo "=== TEST_RUN: training smoke-test jobs submitted (gpu-h100s, 1 epoch); no validation jobs."
+    exit 0
+fi
+
 # 2) + 3) validation I and II after each model's training job
 CASE_JIDS=()
+
 while read -r m train_jid cfg; do
     echo "=== ${m}: training job ${train_jid}, config ${cfg}"
 
     cd "${WHOC_ROOT}/whoc/wind_forecast/run_scripts"
-    v1=$(submit --dependency="afterany:${train_jid}" --job-name="val1_${m}_${TAG}" \
+    v1=$(submit --dependency="afterany:${train_jid}" --job-name="val1_${m}_${TAG}" --partition="${VAL_PARTITION}" \
                 --export="ALL,SAVE_DIR=${VAL_SAVE_DIR}" \
                 run_wind_forecasting_gpu.sh "${m}" "${cfg}")
     echo "    validation I : job ${v1} -> ${VAL_SAVE_DIR}/validation_results"
 
     cd "${WHOC_ROOT}/whoc/case_studies"
-    v2=$(submit --dependency="afterany:${train_jid}" --job-name="val2_${m}_${TAG}" \
+    v2=$(submit --dependency="afterany:${train_jid}" --job-name="val2_${m}_${TAG}" --partition="${VAL_PARTITION}" \
                 --export="ALL,SAVE_DIR=${CASE_SAVE_DIR}" \
                 bash_script_kestrel_gpu.sh "${CASE_IDX[$m]}" "${cfg}" \
                 -co "model_config_path=${cfg}" -co "model_checkpoint=latest" \

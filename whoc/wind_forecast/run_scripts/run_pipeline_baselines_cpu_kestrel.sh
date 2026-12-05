@@ -15,12 +15,13 @@
 #   1. SVR config     copy of training_inputs_kestrel_awaken_pred_smoothed_svr.yaml with
 #                     data_path -> filtered parquet, normalization consts -> unsmoothed, and
 #                     run_name -> <run_name>_lpf<T>s (new Optuna study and new SVR model folder)
+#   1b. perfect0      bash_script_kestrel_cpu.sh, case family 23 (persistence baseline for all
+#                     "relative to persistence" results), submitted straight away
 #   2. SVR tuning     run_tuning_kestrel.sh svr <config>
 #   3. SVR training   run_training_kestrel.sh svr <config> --retrain_models
 #   4. validation I   run_wind_forecasting_cpu.sh <config>  (kf, persistence, sf, svr)
 #   5. validation II  bash_script_kestrel_cpu.sh <config>   case families 19 (SVR, spatial filter,
-#                     persistence, perfect), 20 (Kalman filter), 22 (perfect), 23 (persistence
-#                     baseline for the "relative to persistence" results), with
+#                     persistence, perfect), 20 (Kalman filter), 22 (perfect). With
 #                     -co model_config_path=<config> -co use_lut_filtered_wind_mag=false, the same
 #                     30 continuity groups as the GPU case studies, and <config> as -mcnf so the
 #                     simulated wind is the filtered data
@@ -36,7 +37,8 @@
 #
 # Environment variables (defaults in brackets):
 #   WF_ROOT, WHOC_ROOT, FILTER_TIME_CONST, VAL_SAVE_DIR, CASE_SAVE_DIR  as in run_pipeline_ml_gpu_kestrel.sh
-#   CASE_IDS           case families for validation II [19 20 22 23]
+#   CASE_IDS           case families for validation II [19 20 22]
+#   RUN_PERFECT0=0     do not submit case family 23 (perfect0) in step 1b
 #   SKIP_TUNING=1      skip step 2
 
 set -euo pipefail
@@ -54,7 +56,7 @@ FILTER_TIME_CONST=${FILTER_TIME_CONST:-30}
 TAG=lpf${FILTER_TIME_CONST}s
 VAL_SAVE_DIR=${VAL_SAVE_DIR:-/projects/awaken/ahenry/wind_forecasting/logging/${TAG}}
 CASE_SAVE_DIR=${CASE_SAVE_DIR:-/projects/awaken/ahenry/whoc/floris_case_studies_${TAG}/}
-CASE_IDS=${CASE_IDS:-"19 20 22 23"}
+CASE_IDS=${CASE_IDS:-"19 20 22"}   # 23 (perfect0) is submitted separately, at the start (step 1b)
 CGS='10,32,566,578,636,645,646,660,664,666,672,673,674,677,679,683,685,710,719,742,745,746,752,753,759,760,777,779,1010,1180'
 FIX_BRANCH=fix/critical-forecasting-bugs
 CFG_DIR=${WF_ROOT}/config/training
@@ -128,6 +130,17 @@ with open(out_path, "w") as fp:
 print(f"=== 1) SVR config {out_path} (run_name {cfg['experiment']['run_name']})")
 EOF
 
+# 1b) perfect0 (case family 23): the persistence baseline every "relative to persistence" result
+#     needs (ML families too). It uses no trained model, so it starts now (after the filter job, if any).
+P0_JID=""
+if [ "${RUN_PERFECT0:-1}" = "1" ]; then
+    cd "${WHOC_ROOT}/whoc/case_studies"
+    P0_JID=$(submit $(dep afterok "${FILTER_JID}") --job-name="val2_perfect0_${TAG}" \
+        --export="ALL,CASE_IDS=23,SAVE_DIR=${CASE_SAVE_DIR}" \
+        bash_script_kestrel_cpu.sh "${SVR_CFG}" -co "use_lut_filtered_wind_mag=false" -cgs "${CGS}")
+    echo "=== 1b) perfect0 (case family 23) job ${P0_JID} -> ${CASE_SAVE_DIR}"
+fi
+
 cd "${WHOC_ROOT}/whoc/wind_forecast/run_scripts"
 # 2) SVR tuning
 TUNE_JID=""
@@ -158,4 +171,4 @@ echo "=== 5) validation II job ${V2_JID} (case families ${CASE_IDS}) -> ${CASE_S
 # 6) one combined processing pass over all case families in CASE_SAVE_DIR, after these case studies
 #    (and those of the other pipeline, if still queued): see run_pipeline_process_cases_kestrel.sh
 WF_ROOT=${WF_ROOT} WHOC_ROOT=${WHOC_ROOT} FILTER_TIME_CONST=${FILTER_TIME_CONST} CASE_SAVE_DIR=${CASE_SAVE_DIR} MODEL_CONFIG=${SVR_CFG} \
-    bash "${WHOC_ROOT}/whoc/wind_forecast/run_scripts/run_pipeline_process_cases_kestrel.sh" "${V2_JID}"
+    bash "${WHOC_ROOT}/whoc/wind_forecast/run_scripts/run_pipeline_process_cases_kestrel.sh" "${V2_JID}" ${P0_JID}
