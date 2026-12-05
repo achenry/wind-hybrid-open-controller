@@ -2,7 +2,7 @@
 # CPU pipeline on Kestrel for the baseline forecasters, all on the low-pass filtered unsmoothed
 # AWAKEN data (same data and result folders as run_pipeline_ml_gpu_kestrel.sh):
 #
-#   0. filtered data  wind-forecasting/.../filter_wind_components.py (only if the parquet is missing)
+#   0. filtered data  wind-forecasting/.../filter_wind_components_kestrel.sh, bigmem node (only if the parquet is missing)
 #   1. SVR config     copy of training_inputs_kestrel_awaken_pred_smoothed_svr.yaml with
 #                     data_path -> filtered parquet, normalization consts -> unsmoothed, and
 #                     run_name -> <run_name>_lpf<T>s (new Optuna study and new SVR model folder)
@@ -74,9 +74,9 @@ read -r UNSMOOTHED_DATA UNSMOOTHED_CONSTS < <(python -c "import yaml,sys; d=yaml
 FILTERED_DATA=$(python "${FILTER_SCRIPT}" --input "${UNSMOOTHED_DATA}" --time_const "${FILTER_TIME_CONST}" --print_output_path)
 FILTER_JID=""
 if [ ! -f "${FILTERED_DATA}" ]; then
-    FILTER_JID=$(submit --account=awaken --job-name="filter_wind_${TAG}" --time=04:00:00 --nodes=1 \
-        --ntasks=1 --cpus-per-task=16 --mem=200G --output="${OUT_CFG_DIR}/filter_wind_%j.out" \
-        --wrap="bash -lc 'module purge; ml PrgEnv-intel mamba; mamba activate wind_forecasting_env; python ${FILTER_SCRIPT} --input ${UNSMOOTHED_DATA} --output ${FILTERED_DATA} --time_const ${FILTER_TIME_CONST}'")
+    FILTER_JID=$(submit --job-name="filter_wind_${TAG}" --output="${OUT_CFG_DIR}/filter_wind_%j.out" \
+        --export="ALL,WF_ROOT=${WF_ROOT},INPUT=${UNSMOOTHED_DATA},OUTPUT=${FILTERED_DATA}" \
+        "${WF_ROOT}/wind_forecasting/run_scripts/filter_wind_components_kestrel.sh" "${FILTER_TIME_CONST}")
     echo "=== 0) filtering job ${FILTER_JID} -> ${FILTERED_DATA}"
 else
     echo "=== 0) filtered data exists: ${FILTERED_DATA}"
