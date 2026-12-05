@@ -15,6 +15,7 @@
 #                     -co model_config_path=<config> -co use_lut_filtered_wind_mag=false, the same
 #                     30 continuity groups as the GPU case studies, and <config> as -mcnf so the
 #                     simulated wind is the filtered data
+#   6. processing     run_pipeline_process_cases_kestrel.sh: one processing pass over families 15-23
 #
 # Each step waits for the previous one (tuning -> training uses afterany, because the tuning job
 # normally ends at its time limit; everything else afterok).
@@ -121,3 +122,8 @@ V2_JID=$(submit --dependency="afterok:${TRAIN_JID}" --job-name="val2_baselines_$
     bash_script_kestrel_cpu.sh "${SVR_CFG}" \
     -co "model_config_path=${SVR_CFG}" -co "use_lut_filtered_wind_mag=false" -cgs "${CGS}")
 echo "=== 5) validation II job ${V2_JID} (case families ${CASE_IDS}) -> ${CASE_SAVE_DIR}"
+
+# 6) one combined processing pass over all case families in CASE_SAVE_DIR, after these case studies
+#    (and those of the other pipeline, if still queued): see run_pipeline_process_cases_kestrel.sh
+WF_ROOT=${WF_ROOT} WHOC_ROOT=${WHOC_ROOT} FILTER_TIME_CONST=${FILTER_TIME_CONST} CASE_SAVE_DIR=${CASE_SAVE_DIR} MODEL_CONFIG=${SVR_CFG} \
+    bash "${WHOC_ROOT}/whoc/wind_forecast/run_scripts/run_pipeline_process_cases_kestrel.sh" "${V2_JID}"

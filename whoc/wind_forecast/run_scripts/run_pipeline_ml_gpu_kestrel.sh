@@ -11,6 +11,7 @@
 #                   -co model_checkpoint=latest  (family 18 otherwise points at the old Storm TACTiS file)
 #                   -co use_lut_filtered_wind_mag=false
 #                   -rrs, and the generated config as -mcnf, so the simulated wind is the filtered data
+#   4. processing   run_pipeline_process_cases_kestrel.sh: one processing pass over families 15-23
 #
 # "latest" means the newest checkpoint under <log_dir>/<project_name>_<model>; the generated configs
 # have a project_name ending in _fixes_lpf<T>s, so that folder only holds checkpoints from step 1.
@@ -71,6 +72,7 @@ FILTERED_DATA=1 FILTER_TIME_CONST=${FILTER_TIME_CONST} JOBIDS_FILE=${JOBIDS_FILE
     bash "${WF_ROOT}/wind_forecasting/run_scripts/train_scripts/train_latest_configs_kestrel.sh" "${MODELS[@]}"
 
 # 2) + 3) validation I and II after each model's training job
+CASE_JIDS=()
 while read -r m train_jid cfg; do
     echo "=== ${m}: training job ${train_jid}, config ${cfg}"
 
@@ -86,5 +88,11 @@ while read -r m train_jid cfg; do
                 bash_script_kestrel_gpu.sh "${CASE_IDX[$m]}" "${cfg}" \
                 -co "model_config_path=${cfg}" -co "model_checkpoint=latest" \
                 -co "use_lut_filtered_wind_mag=false" -rrs)
+    CASE_JIDS+=("${v2}")
     echo "    validation II: job ${v2} (case family ${CASE_IDX[$m]}) -> ${CASE_SAVE_DIR}"
 done < "${JOBIDS_FILE}"
+
+# 4) one combined processing pass over all case families in CASE_SAVE_DIR, after these case studies
+#    (and those of the other pipeline, if still queued): see run_pipeline_process_cases_kestrel.sh
+WF_ROOT=${WF_ROOT} WHOC_ROOT=${WHOC_ROOT} FILTER_TIME_CONST=${FILTER_TIME_CONST} CASE_SAVE_DIR=${CASE_SAVE_DIR} MODEL_CONFIG=${cfg} \
+    bash "${WHOC_ROOT}/whoc/wind_forecast/run_scripts/run_pipeline_process_cases_kestrel.sh" "${CASE_JIDS[@]}"
