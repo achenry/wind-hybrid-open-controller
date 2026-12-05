@@ -2139,7 +2139,8 @@ if __name__ == "__main__":
             wind_mag_lpf_alpha = np.exp(-(1 / wind_mag_lpf_time_const) * simulation_dt)
 
             nperseg = 256
-            max_lag = 60
+            min_lag = 0
+            max_lag = 600
             fs = 1.0 / simulation_dt
             n_freq = nperseg // 2 + 1
             freqs = np.fft.rfftfreq(nperseg, d=simulation_dt)
@@ -2243,7 +2244,9 @@ if __name__ == "__main__":
                     .sort("continuity_group", "time")
                     .collect()
                 )
-                ws_cols = forecast_df.select(cs.starts_with("ws_")).columns
+                ws_cols = forecast_df.select(
+                    cs.starts_with("ws_") | cs.starts_with("loc_ws_")
+                ).columns
 
                 # Collect, sort, and filter the true data once per prediction_timedelta
                 if prediction_timedelta != cached_td:
@@ -2256,6 +2259,9 @@ if __name__ == "__main__":
                     filt_true_df = true_df.with_columns(lpf_expr)
                     cached_td = prediction_timedelta
 
+                # TODO group 6 hour periods by wind variability and compute metrics for each group
+
+                # NOTE: check error metrics for low pass filtered wind vs nominal
                 filt_forecast_df = forecast_df.with_columns(lpf_expr)
 
                 target_cols = (
@@ -2268,19 +2274,34 @@ if __name__ == "__main__":
                     ]
                 )
 
+                if not os.path.exists(os.path.join(save_dir, "unfiltered_agg_metrics.parquet")):
+                    unfiltered_agg_metrics = generate_forecaster_agg_results(
+                        forecaster,
+                        filt_forecast_df,
+                        filt_true_df,
+                        target_cols,
+                        args.prediction_type,
+                    ).lazy()
+                    unfiltered_agg_metrics.sink_parquet(
+                        os.path.join(save_dir, "unfiltered_agg_metrics.parquet")
+                    )
+                else:
+                    unfiltered_agg_metrics = pl.scan_parquet(
+                        os.path.join(save_dir, "unfiltered_agg_metrics.parquet"),
+                        schema={
+                            "turbine_id": pl.String,
+                            "continuity_group": pl.Int32,
+                            "metric": pl.String,
+                            "feature_type": pl.String,
+                            "score": pl.Float32,
+                        },
+                    )
+
                 # Filtered and unfiltered score summaries in one lazy query
                 scores = (
                     pl.concat(
                         [
-                            generate_forecaster_agg_results(
-                                forecaster,
-                                filt_forecast_df,
-                                filt_true_df,
-                                target_cols,
-                                args.prediction_type,
-                            )
-                            .lazy()
-                            .with_columns(filtered=pl.lit("Filtered")),
+                            unfiltered_agg_metrics.with_columns(filtered=pl.lit("Filtered")),
                             pl.scan_parquet(
                                 os.path.join(save_dir, "agg_metrics.parquet"),
                                 schema={
@@ -2313,60 +2334,87 @@ if __name__ == "__main__":
                     f"{forecaster_name}:\n{scores}"
                 )
 
-                # Power spectra of forecasts (forecast_df is already sorted)
-                psd = (
-                    forecast_df.filter(pl.len().over("continuity_group") >= nperseg)
-                    .group_by("continuity_group")
-                    .agg(
-                        # number of 50%-overlap Welch segments in this group
-                        ((pl.len() - nperseg) // (nperseg // 2) + 1).alias("n_seg"),
-                        cs.starts_with("ws_").map_batches(
-                            _welch, return_dtype=pl.List(pl.Float64), returns_scalar=True
-                        ),
+                # NOTE: Compute power spectra of forecasts (forecast_df is already sorted)
+                if not os.path.exists(os.path.join(save_dir, "psd.parquet")):
+                    psd = (
+                        forecast_df.filter(pl.len().over("continuity_group") >= nperseg)
+                        .group_by("continuity_group")
+                        .agg(
+                            # number of 50%-overlap Welch segments in this group
+                            ((pl.len() - nperseg) // (nperseg // 2) + 1).alias("n_seg"),
+                            (cs.starts_with("ws_") | cs.starts_with("loc_ws_")).map_batches(
+                                _welch, return_dtype=pl.List(pl.Float64), returns_scalar=True
+                            ),
+                        )
+                        .with_columns(pl.int_ranges(0, n_freq).alias("freq_idx"))
+                        .explode(
+                            cs.starts_with("ws_")
+                            | cs.starts_with("loc_ws_")
+                            | cs.by_name("freq_idx")
+                        )
+                        .group_by("freq_idx")
+                        .agg(
+                            (
+                                (cs.starts_with("ws_") | cs.starts_with("loc_ws_"))
+                                * pl.col("n_seg")
+                            ).sum()
+                            / pl.col("n_seg").sum()
+                        )
+                        .sort("freq_idx")
+                        .with_columns(pl.Series("frequency_hz", freqs))
+                        .drop("freq_idx")
+                        .unpivot(index="frequency_hz", variable_name="column", value_name="psd")
                     )
-                    .with_columns(pl.int_ranges(0, n_freq).alias("freq_idx"))
-                    .explode(cs.starts_with("ws_") | cs.by_name("freq_idx"))
-                    .group_by("freq_idx")
-                    .agg((cs.starts_with("ws_") * pl.col("n_seg")).sum() / pl.col("n_seg").sum())
-                    .sort("freq_idx")
-                    .with_columns(pl.Series("frequency_hz", freqs))
-                    .drop("freq_idx")
-                    .unpivot(index="frequency_hz", variable_name="column", value_name="psd")
+                    psd.write_parquet(os.path.join(save_dir, "psd.parquet"))
+                else:
+                    psd = pl.read_parquet(os.path.join(save_dir, "psd.parquet"))
+                fname = re.sub(
+                    r"(?<=[a-z])(?=[A-Z])", " ", forecaster_name.replace("Forecaster", "")
                 )
-                line = plot_psd(ax_psd, psd, forecaster_name)
+                line = plot_psd(ax_psd, psd, fname)
 
-                # Cross-correlation vs. lag: join only the needed columns (both frames are
+                # NOTE: Cross-correlation vs. lag: join only the needed columns (both frames are
                 # sorted, so keep the left order instead of re-sorting), then evaluate every
                 # (lag, column) correlation in ONE parallel query. Shifting is kept within
                 # continuity groups by masking rows whose shifted row comes from another
                 # group, which avoids a window (.over) group-by per lag and column.
-                joined = true_df.select("continuity_group", "time", *ws_cols).join(
-                    forecast_df.select("continuity_group", "time", *ws_cols),
-                    on=["continuity_group", "time"],
-                    how="inner",
-                    suffix="_fcst",
-                    maintain_order="left",
-                )
-                xcorr = (
-                    joined.lazy()
-                    .select(
-                        pl.corr(
-                            pl.col(c),
-                            pl.when(cg == cg.shift(-k)).then(pl.col(f"{c}_fcst").shift(-k)),
-                        ).alias(f"{k}|{c}")
-                        for k in range(-max_lag, max_lag + 1)
-                        for c in ws_cols
+
+                if not os.path.exists(os.path.join(save_dir, "xcorr.parquet")):
+                    joined = true_df.select("continuity_group", "time", cs.starts_with("ws_")).join(
+                        forecast_df.select("continuity_group", "time", *ws_cols).rename(
+                            {c: c.replace("loc_", "") for c in ws_cols}
+                        ),
+                        on=["continuity_group", "time"],
+                        how="inner",
+                        suffix="_fcst",
+                        maintain_order="left",
                     )
-                    .collect()
-                    .unpivot(variable_name="key", value_name="corr")
-                    .with_columns(
-                        pl.col("key")
-                        .str.split_exact("|", 1)
-                        .struct.rename_fields(["lag", "column"])
+                    xcorr = (
+                        joined.lazy()
+                        .select(
+                            pl.corr(
+                                pl.col(c.replace("loc_", "")),
+                                pl.when(cg == cg.shift(-k)).then(
+                                    pl.col(f"{c.replace('loc_', '')}_fcst").shift(-k)
+                                ),
+                            ).alias(f"{k}|{c.replace('loc_', '')}")
+                            for k in range(min_lag, max_lag + 1)
+                            for c in ws_cols
+                        )
+                        .collect()
+                        .unpivot(variable_name="key", value_name="corr")
+                        .with_columns(
+                            pl.col("key")
+                            .str.split_exact("|", 1)
+                            .struct.rename_fields(["lag", "column"])
+                        )
+                        .unnest("key")
+                        .with_columns(pl.col("lag").cast(pl.Int32))
                     )
-                    .unnest("key")
-                    .with_columns(pl.col("lag").cast(pl.Int32))
-                )
+                    xcorr.write_parquet(os.path.join(save_dir, "xcorr.parquet"))
+                else:
+                    xcorr = pl.read_parquet(os.path.join(save_dir, "xcorr.parquet"))
+
                 best_xcorr = (
                     xcorr.group_by("column")
                     .agg(
@@ -2377,25 +2425,37 @@ if __name__ == "__main__":
                     .with_columns((pl.col("best_lag_samples") * simulation_dt).alias("best_lag_s"))
                     .sort("column")
                 )
-                plot_xcorr(ax_xc, xcorr, forecaster_name, color=line.get_color())
+                plot_xcorr(ax_xc, xcorr, fname, color=line.get_color())
                 logging.info(f"Best lags for forecaster {forecaster_name}:\n{best_xcorr}")
 
             ax_psd.set_xlabel("Frequency [Hz]")
             ax_psd.set_ylabel(r"PSD [(m/s)$^2$/Hz]")
             ax_psd.grid(True, which="both", alpha=0.3)
-            ax_psd.legend()
 
             ax_xc.axvline(0, color="k", linewidth=0.8)
             ax_xc.set_xlabel("Lag [s] (positive = forecast lags truth)")
             ax_xc.set_ylabel("Correlation with true values")
             ax_xc.grid(True, alpha=0.3)
-            ax_xc.legend()
 
+            # after the forecaster loop (replaces ax_psd.legend() and ax_xc.legend())
+            handles, labels = ax_psd.get_legend_handles_labels()
+            ax_xc.legend(
+                handles,
+                labels,
+                loc="lower center",
+                bbox_to_anchor=(0.025, 1.01),
+                frameon=False,
+                ncols=4,
+            )
             fig.tight_layout()
+            # fig.savefig(path, bbofinches="tight")  # bbox_inches keeps the outside legend in the saved file
 
             score_tables = pl.concat(score_tables)
 
-            forecasters = score_tables["forecaster"].unique(maintain_order=True).to_list()
+            forecasters = [
+                f.replace("Forecaster", "")
+                for f in score_tables["forecaster"].unique(maintain_order=True).to_list()
+            ]
             variants = score_tables["filtered"].unique(maintain_order=True).to_list()
             features = score_tables["feature_type"].unique(maintain_order=True).to_list()
             width = 0.8 / len(variants)
@@ -2424,7 +2484,10 @@ if __name__ == "__main__":
                 ax.set_title(feat)
                 ax.grid(axis="y", alpha=0.3)
             axes[0].set_ylabel("Score")
-            axes[0].legend()
+            handles, labels = axes[0].get_legend_handles_labels()
+            score_fig.legend(
+                handles, labels, loc="center left", bbox_to_anchor=(1.0, 0.5), frameon=False
+            )
             score_fig.tight_layout()
 
         # plot continuity group with best rmse score
