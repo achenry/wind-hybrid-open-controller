@@ -54,9 +54,9 @@ module purge
 # module load PrgEnv-intel
 #module load conda #/2022.05
 #eval "$(conda shell.bash hook)"
-ml PrgEnv-intel mamba
+ml anaconda3
 #eval "$(conda shell.bash hook)"
-mamba activate wind_forecasting_env
+conda activate wind_forecasting_env
 
 #mpirun -np $SLURM_NTASKS
 #--run_name baseline_forecasters --max_splits 30

@@ -12,9 +12,9 @@
 
 module purge
 #ml cuda
-ml PrgEnv-intel mamba
+ml anaconda3
 #eval "$(mamba shell.bash hook)"
-mamba activate wind_forecasting_env
+conda activate wind_forecasting_env
 
 devices=$SLURM_JOB_GPUS
 n_devices=$((${#devices}/2 + 1))

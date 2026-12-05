@@ -22,8 +22,8 @@ RUN_FLAGS=${RUN_FLAGS:--rs -rrs}
 if [ "${RUN_FLAGS}" = "none" ]; then RUN_FLAGS=""; fi
 
 module purge
-ml PrgEnv-intel mamba
-mamba activate wind_forecasting_env
+ml anaconda3
+conda activate wind_forecasting_env
 export PYTHONPATH=$(which python)
 #module load conda
 #eval "$(conda shell.bash hook)"

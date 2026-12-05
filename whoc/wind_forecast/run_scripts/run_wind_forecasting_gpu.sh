@@ -50,9 +50,9 @@ export DATA_CONFIG_PATH="$HOME/toolboxes/wind_forecasting_env/wind-forecasting/c
 module purge
 # module load PrgEnv-intel
 #eval "$(conda shell.bash hook)"
-ml PrgEnv-intel mamba
+ml anaconda3
 #eval "$(conda shell.bash hook)"
-mamba activate wind_forecasting_env
+conda activate wind_forecasting_env
 
 export NUMEXPR_MAX_THREADS=128
 

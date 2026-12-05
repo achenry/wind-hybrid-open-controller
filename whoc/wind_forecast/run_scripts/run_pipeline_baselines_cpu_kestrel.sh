@@ -67,7 +67,7 @@ submit() {  # submit <sbatch args...>; prints the job id
 }
 dep() { [ -n "$2" ] && echo "--dependency=$1:$2"; }  # dep afterok <jid> -> --dependency=... (or nothing)
 
-set +u; module purge; ml PrgEnv-intel mamba; mamba activate wind_forecasting_env; set -u
+set +u; module purge; ml anaconda3; conda activate wind_forecasting_env; set -u
 
 # 0) filtered data
 read -r UNSMOOTHED_DATA UNSMOOTHED_CONSTS < <(python -c "import yaml,sys; d=yaml.safe_load(open(sys.argv[1]))['dataset']; print(d['data_path'], d['normalization_consts_path'])" "${UNSMOOTHED_REF}")
