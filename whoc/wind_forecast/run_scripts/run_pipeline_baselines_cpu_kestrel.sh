@@ -1,7 +1,6 @@
 #!/bin/bash
 #SBATCH --job-name=pipeline_baselines_cpu
 #SBATCH --account=ssc
-#SBATCH --partition=debug
 #SBATCH --time=00:30:00
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
