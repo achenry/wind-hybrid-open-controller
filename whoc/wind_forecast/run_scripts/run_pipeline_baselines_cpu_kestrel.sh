@@ -2,7 +2,7 @@
 # CPU pipeline on Kestrel for the baseline forecasters, all on the low-pass filtered unsmoothed
 # AWAKEN data (same data and result folders as run_pipeline_ml_gpu_kestrel.sh):
 #
-#   0. filtered data  wind-forecasting/.../filter_wind_components_kestrel.sh, bigmem node (only if the parquet is missing)
+#   0. filtered data  wind-forecasting/.../filter_wind_components_kestrel.sh, standard node (only if the parquet is missing)
 #   1. SVR config     copy of training_inputs_kestrel_awaken_pred_smoothed_svr.yaml with
 #                     data_path -> filtered parquet, normalization consts -> unsmoothed, and
 #                     run_name -> <run_name>_lpf<T>s (new Optuna study and new SVR model folder)
