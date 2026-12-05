@@ -9,9 +9,9 @@
 #SBATCH --nodes=1
 #SBATCH --partition=medmem
 #SBATCH --ntasks-per-node=104
-#SBATCH --account=awaken
+#SBATCH --account=ssc
 
-# salloc --account=awaken --time=01:00:00 --partition=debug --nodes=1 --ntasks-per-node=104
+# salloc --account=ssc --time=01:00:00 --partition=debug --nodes=1 --ntasks-per-node=104
 # usage: sbatch [--export=ALL,CASE_IDS="19 20 22",SAVE_DIR=...] bash_script_kestrel_cpu.sh [model_config] [extra run_case_studies.py flags]
 export CASE_IDS=${CASE_IDS:-"19 20 22"}
 export MODEL_CONFIG_PATH=${1:-$HOME/toolboxes/wind_forecasting_env/wind-forecasting/config/training/training_inputs_kestrel_awaken_pred_smoothed_svr.yaml}

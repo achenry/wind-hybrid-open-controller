@@ -3,7 +3,7 @@
 #SBATCH --time=23:00:00
 #SBATCH --nodes=1
 #SBATCH --ntasks-per-node=104
-#SBATCH --account=awaken
+#SBATCH --account=ssc
 
 module purge
 ml restore system

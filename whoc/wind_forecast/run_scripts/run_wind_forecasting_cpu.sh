@@ -1,6 +1,6 @@
 #!/bin/bash
 #SBATCH --job-name=baseline_wf_cpu
-#SBATCH --account=awaken
+#SBATCH --account=ssc
 #SBATCH --output=%j_%x.out
 #SBATCH --nodes=1
 #SBATCH --mem=0
@@ -11,7 +11,7 @@
 #SBATCH --ntasks-per-node=1
 #SBATCH --cpus-per-task=104
 
-# salloc --partition=debug --nodes=1 --ntasks-per-node=104 --time=01:00:00 --mem=0 --account=awaken
+# salloc --partition=debug --nodes=1 --ntasks-per-node=104 --time=01:00:00 --mem=0 --account=ssc
 
 # Print environment info
 echo "SLURM_JOB_ID=${SLURM_JOB_ID}"

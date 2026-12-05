@@ -1,6 +1,6 @@
 #!/bin/bash
 #SBATCH --job-name=transformer_wf_gpu
-#SBATCH --account=awaken
+#SBATCH --account=ssc
 #SBATCH --output=%j_%x.out
 #SBATCH --nodes=1
 ##SBATCH --time=01:00:00
@@ -12,7 +12,7 @@
 #SBATCH --ntasks-per-node=8
 #SBATCH --gres=gpu:4
 #SBATCH --mem-per-cpu=60G
-# salloc --partition=debug --gres=gpu:2 --ntasks-per-node=2 --time=01:00:00 --mem-per-cpu=85G --account=awaken
+# salloc --partition=debug --gres=gpu:2 --ntasks-per-node=2 --time=01:00:00 --mem-per-cpu=85G --account=ssc
 
 # Print environment info
 echo "SLURM_JOB_ID=${SLURM_JOB_ID}"

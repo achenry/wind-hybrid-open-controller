@@ -4,7 +4,7 @@
 #SBATCH --mem=0
 #SBATCH --nodes=4
 #SBATCH --ntasks-per-node=104
-#SBATCH --account=awaken
+#SBATCH --account=ssc
 
 module purge
 module load mamba
