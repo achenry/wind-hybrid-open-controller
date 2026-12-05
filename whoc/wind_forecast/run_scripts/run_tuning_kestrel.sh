@@ -79,6 +79,7 @@ echo "Setting up main environment..."
 module purge
 #eval "$(conda shell.bash hook)"
 ml anaconda3
+eval "$(mamba shell hook --shell bash)"
 mamba activate wind_forecasting_env
 echo "Conda environment 'wind_forecasting_env' activated."
 #module load PrgEnv-intel
@@ -141,7 +142,7 @@ for i in $(seq 1 $((${NTUNERS}))); do
         echo \"Worker ${WORKER_RANK}: Modules loaded.\"
 
         # --- Activate conda environment ---
-        #eval \"\$(conda shell.bash hook)\"
+        eval \"\$(mamba shell hook --shell bash)\"
         mamba activate wind_forecasting_env
         echo \"Worker ${WORKER_RANK}: Conda environment 'wind_forecasting_env' activated.\"
         

@@ -46,6 +46,7 @@ echo "TMPDIR=${TMPDIR}"
 # prepare training data first
 module purge
 ml anaconda3
+eval "$(mamba shell hook --shell bash)"
 mamba activate wind_forecasting_env
 # module load PrgEnv-intel
 

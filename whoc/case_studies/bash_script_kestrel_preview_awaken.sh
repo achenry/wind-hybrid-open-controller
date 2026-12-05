@@ -8,6 +8,7 @@
 
 module purge
 ml anaconda3
+eval "$(mamba shell hook --shell bash)"
 mamba activate wind_forecasting_env
 module load intel
 export LD_LIBRARY_PATH=/projects/ssc/ahenry/conda/envs/wind_forecasting/lib
