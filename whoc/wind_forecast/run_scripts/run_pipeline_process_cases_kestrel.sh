@@ -1,10 +1,20 @@
 #!/bin/bash
+#SBATCH --job-name=pipeline_process_cases
+#SBATCH --account=ssc
+#SBATCH --partition=debug
+#SBATCH --time=00:15:00
+#SBATCH --nodes=1
+#SBATCH --ntasks=1
+#SBATCH --output=%x_%j.out
+# CPU machine. Submitter only: queues the processing job and exits.
+#   sbatch run_pipeline_process_cases_kestrel.sh   (or bash ... on a CPU login node)
 # Combined processing pass (no simulations) over every case family in CASE_SAVE_DIR, so the
 # "relative to persistence" results, plots and wind-variability tables compare the ML families
 # (15-18) with the baselines (19, 20, 22) and the persistence baseline (23).
 #
-# Called at the end of run_pipeline_ml_gpu_kestrel.sh and run_pipeline_baselines_cpu_kestrel.sh with
-# the job ids of their case-study jobs; can also be run on its own, once both pipelines finished:
+# CPU job. Called at the end of run_pipeline_baselines_cpu_kestrel.sh with its case-study job ids;
+# run_pipeline_ml_gpu_kestrel.sh (GPU machine) only records its case-study job ids in the same file.
+# Can also be run on its own on the CPU machine, e.g. once the GPU case studies finished:
 #   bash run_pipeline_process_cases_kestrel.sh                # process now
 #   bash run_pipeline_process_cases_kestrel.sh <jid> ...      # process after these jobs end
 #
@@ -20,6 +30,10 @@
 
 set -euo pipefail
 
+if [ -n "${SLURM_JOB_ID:-}" ]; then
+    for v in $(compgen -e | grep '^SLURM_'); do unset "$v"; done
+fi
+
 WF_ROOT=${WF_ROOT:-$HOME/toolboxes/wind_forecasting_env/wind-forecasting}
 WHOC_ROOT=${WHOC_ROOT:-$HOME/toolboxes/wind_forecasting_env/wind-hybrid-open-controller}
 FILTER_TIME_CONST=${FILTER_TIME_CONST:-30}
@@ -32,8 +46,11 @@ JOB_NAME=process_cases_${TAG}
 JOBIDS_LOG=${CASE_SAVE_DIR%/}/.case_study_jobids
 
 mkdir -p "${CASE_SAVE_DIR}"
-for jid in "$@"; do echo "${jid}" >> "${JOBIDS_LOG}"; done
+if [ "${DRY_RUN:-0}" != "1" ]; then
+    for jid in "$@"; do echo "${jid}" >> "${JOBIDS_LOG}"; done
+fi
 
+NOT_QUEUED=()
 if [ "${DRY_RUN:-0}" = "1" ]; then
     WAIT_FOR=("$@")
 else
@@ -42,13 +59,20 @@ else
     WAIT_FOR=()
     if [ -f "${JOBIDS_LOG}" ]; then
         while read -r jid; do
-            if [ -n "${jid}" ] && [ -n "$(squeue -h -j "${jid}" -o %i 2>/dev/null)" ]; then
+            [ -n "${jid}" ] || continue
+            if [ -n "$(squeue -h -j "${jid}" -o %i 2>/dev/null)" ]; then
                 WAIT_FOR+=("${jid}")
+            else
+                NOT_QUEUED+=("${jid}")
             fi
         done < <(sort -u "${JOBIDS_LOG}")
     fi
 fi
 
+if [ ${#NOT_QUEUED[@]} -gt 0 ]; then
+    echo "Recorded case-study jobs not in this machine's queue (finished, or not visible from here): ${NOT_QUEUED[*]}"
+    echo "If GPU case studies are still running, run this script again after they finish."
+fi
 DEP=()
 if [ ${#WAIT_FOR[@]} -gt 0 ]; then
     DEP=(--dependency="afterany:$(IFS=:; echo "${WAIT_FOR[*]}")")

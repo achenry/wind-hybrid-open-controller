@@ -1,4 +1,14 @@
 #!/bin/bash
+#SBATCH --job-name=pipeline_ml_gpu
+#SBATCH --account=ssc
+#SBATCH --partition=debug
+#SBATCH --gres=gpu:1
+#SBATCH --time=00:30:00
+#SBATCH --nodes=1
+#SBATCH --ntasks=1
+#SBATCH --output=%x_%j.out
+# GPU machine; submits only GPU jobs. Submitter only: this job just runs sbatch for the pipeline's jobs (a few minutes) and exits.
+#   sbatch run_pipeline_ml_gpu_kestrel.sh            (or: bash run_pipeline_ml_gpu_kestrel.sh on a login node; DRY_RUN=1 to print commands only)
 # GPU pipeline on Kestrel for Informer, Autoformer, Spacetimeformer and TACTiS, all on the low-pass
 # filtered unsmoothed AWAKEN data:
 #
@@ -11,7 +21,11 @@
 #                   -co model_checkpoint=latest  (family 18 otherwise points at the old Storm TACTiS file)
 #                   -co use_lut_filtered_wind_mag=false
 #                   -rrs, and the generated config as -mcnf, so the simulated wind is the filtered data
-#   4. processing   run_pipeline_process_cases_kestrel.sh: one processing pass over families 15-23
+#   4. processing   NOT here (CPU job): the case-study job ids are recorded for the CPU side's
+#                   run_pipeline_process_cases_kestrel.sh
+#
+# Only GPU jobs are submitted. The filtered parquet must already exist: create it on the CPU machine
+# with sbatch wind-forecasting/wind_forecasting/run_scripts/filter_wind_components_kestrel.sh
 #
 # "latest" means the newest checkpoint under <log_dir>/<project_name>_<model>; the generated configs
 # have a project_name ending in _fixes_lpf<T>s, so that folder only holds checkpoints from step 1.
@@ -34,6 +48,13 @@
 #   CKPT_LOG_DIR, EXTRACT_SCRIPT  passed through to train_latest_configs_kestrel.sh
 
 set -euo pipefail
+
+if [ -n "${SLURM_JOB_ID:-}" ]; then
+    # submitted with sbatch: drop this job's SLURM_* variables so the jobs it submits (which get
+    # --export=ALL) don't inherit e.g. its memory or task settings
+    echo "Pipeline submitter running in job ${SLURM_JOB_ID} on $(hostname)"
+    for v in $(compgen -e | grep '^SLURM_'); do unset "$v"; done
+fi
 
 WF_ROOT=${WF_ROOT:-$HOME/toolboxes/wind_forecasting_env/wind-forecasting}
 WHOC_ROOT=${WHOC_ROOT:-$HOME/toolboxes/wind_forecasting_env/wind-hybrid-open-controller}
@@ -68,7 +89,7 @@ submit() {  # submit <sbatch args...>; prints the job id
 JOBIDS_FILE=$(mktemp)
 trap 'rm -f "${JOBIDS_FILE}"' EXIT
 echo "=== 1) training (${MODELS[*]}) on ${TAG} data"
-FILTERED_DATA=1 FILTER_TIME_CONST=${FILTER_TIME_CONST} JOBIDS_FILE=${JOBIDS_FILE} WF_ROOT=${WF_ROOT} \
+FILTERED_DATA=1 NO_FILTER_JOB=1 FILTER_TIME_CONST=${FILTER_TIME_CONST} JOBIDS_FILE=${JOBIDS_FILE} WF_ROOT=${WF_ROOT} \
     bash "${WF_ROOT}/wind_forecasting/run_scripts/train_scripts/train_latest_configs_kestrel.sh" "${MODELS[@]}"
 
 # 2) + 3) validation I and II after each model's training job
@@ -92,7 +113,11 @@ while read -r m train_jid cfg; do
     echo "    validation II: job ${v2} (case family ${CASE_IDX[$m]}) -> ${CASE_SAVE_DIR}"
 done < "${JOBIDS_FILE}"
 
-# 4) one combined processing pass over all case families in CASE_SAVE_DIR, after these case studies
-#    (and those of the other pipeline, if still queued): see run_pipeline_process_cases_kestrel.sh
-WF_ROOT=${WF_ROOT} WHOC_ROOT=${WHOC_ROOT} FILTER_TIME_CONST=${FILTER_TIME_CONST} CASE_SAVE_DIR=${CASE_SAVE_DIR} MODEL_CONFIG=${cfg} \
-    bash "${WHOC_ROOT}/whoc/wind_forecast/run_scripts/run_pipeline_process_cases_kestrel.sh" "${CASE_JIDS[@]}"
+# 4) the combined processing pass over all case families is a CPU job, so it is submitted from the
+#    CPU side (run_pipeline_baselines_cpu_kestrel.sh / run_pipeline_process_cases_kestrel.sh). Record
+#    the case-study job ids in the shared case folder so that job can wait for them.
+if [ "${DRY_RUN:-0}" != "1" ]; then
+    for jid in "${CASE_JIDS[@]}"; do echo "${jid}" >> "${CASE_SAVE_DIR%/}/.case_study_jobids"; done
+fi
+echo "=== GPU case-study jobs recorded in ${CASE_SAVE_DIR%/}/.case_study_jobids; on the CPU machine run"
+echo "    sbatch run_pipeline_baselines_cpu_kestrel.sh   (or, if that already ran: sbatch run_pipeline_process_cases_kestrel.sh)"

@@ -1,4 +1,13 @@
 #!/bin/bash
+#SBATCH --job-name=pipeline_baselines_cpu
+#SBATCH --account=ssc
+#SBATCH --partition=debug
+#SBATCH --time=00:30:00
+#SBATCH --nodes=1
+#SBATCH --ntasks=1
+#SBATCH --output=%x_%j.out
+# CPU machine; submits only CPU jobs. Submitter only: this job just runs sbatch for the pipeline's jobs (a few minutes) and exits.
+#   sbatch run_pipeline_baselines_cpu_kestrel.sh            (or: bash run_pipeline_baselines_cpu_kestrel.sh on a login node; DRY_RUN=1 to print commands only)
 # CPU pipeline on Kestrel for the baseline forecasters, all on the low-pass filtered unsmoothed
 # AWAKEN data (same data and result folders as run_pipeline_ml_gpu_kestrel.sh):
 #
@@ -31,6 +40,13 @@
 #   SKIP_TUNING=1      skip step 2
 
 set -euo pipefail
+
+if [ -n "${SLURM_JOB_ID:-}" ]; then
+    # submitted with sbatch: drop this job's SLURM_* variables so the jobs it submits (which get
+    # --export=ALL) don't inherit e.g. its memory or task settings
+    echo "Pipeline submitter running in job ${SLURM_JOB_ID} on $(hostname)"
+    for v in $(compgen -e | grep '^SLURM_'); do unset "$v"; done
+fi
 
 WF_ROOT=${WF_ROOT:-$HOME/toolboxes/wind_forecasting_env/wind-forecasting}
 WHOC_ROOT=${WHOC_ROOT:-$HOME/toolboxes/wind_forecasting_env/wind-hybrid-open-controller}
