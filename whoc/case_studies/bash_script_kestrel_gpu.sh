@@ -12,9 +12,13 @@
 
 module purge
 #ml cuda
-ml anaconda3
+ml oneapi/2025.3.1 intel-oneapi-mpi/2021.17.2 anaconda3
 #eval "$(mamba shell.bash hook)"
 conda activate wind_forecasting_env
+# MPI for run_case_studies.py --multiprocessor mpi: Intel MPI launched by srun through Cray PMI2
+# (tested on Kestrel 2026-12-05). mpi4py in the env must be installed with these modules loaded.
+export I_MPI_PMI=pmi2
+export I_MPI_PMI_LIBRARY=/opt/cray/pe/pmi/default/lib/libpmi2.so
 
 devices=$SLURM_JOB_GPUS
 n_devices=$((${#devices}/2 + 1))
@@ -30,7 +34,7 @@ export EXTRA_FLAGS="${@:3}"
 echo "Using GPUs ${CUDA_VISIBLE_DEVICES}"
 
 # taskset -c $start_core-$end_core 
-srun python run_case_studies.py $CASE_IDX --multiprocessor mpi -rs --ram_limit 75 --wf_source scada \
+srun --mpi=cray_shasta python run_case_studies.py $CASE_IDX --multiprocessor mpi -rs --ram_limit 75 --wf_source scada \
         -sd ${SAVE_DIR} \
        -wcnf $HOME/toolboxes/wind_forecasting_env/wind-hybrid-open-controller/examples/hercules_input_001.yaml \
        -dcnf $HOME/toolboxes/wind_forecasting_env/wind-forecasting/config/preprocessing/preprocessing_inputs_kestrel_awaken_new.yaml \

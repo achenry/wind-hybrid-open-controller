@@ -22,8 +22,12 @@ RUN_FLAGS=${RUN_FLAGS:--rs -rrs}
 if [ "${RUN_FLAGS}" = "none" ]; then RUN_FLAGS=""; fi
 
 module purge
-ml anaconda3
+ml oneapi/2025.3.1 intel-oneapi-mpi/2021.17.2 anaconda3
 conda activate wind_forecasting_env
+# MPI for run_case_studies.py --multiprocessor mpi: Intel MPI launched by srun through Cray PMI2
+# (tested on Kestrel 2026-12-05). mpi4py in the env must be installed with these modules loaded.
+export I_MPI_PMI=pmi2
+export I_MPI_PMI_LIBRARY=/opt/cray/pe/pmi/default/lib/libpmi2.so
 export PYTHONPATH=$(which python)
 #module load conda
 #eval "$(conda shell.bash hook)"
@@ -33,7 +37,7 @@ module list
 echo $SLURM_NTASKS
 
 
-srun $PYTHONPATH run_case_studies.py ${CASE_IDS} --multiprocessor mpi ${RUN_FLAGS} --ram_limit 65 --wf_source scada -st auto -ns 30 -sd ${SAVE_DIR} -wcnf $HOME/toolboxes/wind_forecasting_env/wind-hybrid-open-controller/examples/hercules_input_001.yaml -dcnf $HOME/toolboxes/wind_forecasting_env/wind-forecasting/config/preprocessing/preprocessing_inputs_kestrel_awaken_new.yaml -mcnf ${MODEL_CONFIG_PATH} ${EXTRA_FLAGS}
+srun --mpi=cray_shasta $PYTHONPATH run_case_studies.py ${CASE_IDS} --multiprocessor mpi ${RUN_FLAGS} --ram_limit 65 --wf_source scada -st auto -ns 30 -sd ${SAVE_DIR} -wcnf $HOME/toolboxes/wind_forecasting_env/wind-hybrid-open-controller/examples/hercules_input_001.yaml -dcnf $HOME/toolboxes/wind_forecasting_env/wind-forecasting/config/preprocessing/preprocessing_inputs_kestrel_awaken_new.yaml -mcnf ${MODEL_CONFIG_PATH} ${EXTRA_FLAGS}
 
 
 #srun python run_case_studies.py 21 --multiprocessor mpi -rs --ram_limit 65 --wf_source scada -st auto -ns auto -sd /projects/awaken/ahenry/whoc/floris_case_studies/ -wcnf $HOME/toolboxes/wind_forecasting_env/wind-hybrid-open-controller/examples/hercules_input_001.yaml -dcnf $HOME/toolboxes/wind_forecasting_env/wind-forecasting/config/preprocessing/preprocessing_inputs_kestrel_flasc.yaml -mcnf $HOME/toolboxes/wind_forecasting_env/wind-forecasting/config/training/training_inputs_kestrel_flasc.yaml -rrs
