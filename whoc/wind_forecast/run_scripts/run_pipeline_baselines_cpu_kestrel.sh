@@ -82,7 +82,23 @@ submit() {  # submit <sbatch args...>; prints the job id
 }
 dep() { [ -n "$2" ] && echo "--dependency=$1:$2"; }  # dep afterok <jid> -> --dependency=... (or nothing)
 
-set +u; module purge; ml anaconda3; eval "$(mamba shell hook --shell bash)"; mamba activate wind_forecasting_env; set -u
+activate_env() {
+    # Tolerate errors from module/conda scripts (e.g. "module purge" unloading an anaconda3 module
+    # inherited from the submitting shell runs "conda deactivate", which fails in a batch shell),
+    # then check that the env really is active.
+    set +eu
+    module purge
+    ml anaconda3
+    eval "$(mamba shell hook --shell bash)"
+    mamba activate wind_forecasting_env
+    set -eu
+    if [ "$(basename "${CONDA_PREFIX:-none}")" != "wind_forecasting_env" ]; then
+        echo "ERROR: could not activate wind_forecasting_env (CONDA_PREFIX=${CONDA_PREFIX:-unset})" >&2
+        exit 1
+    fi
+    echo "Activated ${CONDA_PREFIX} ($(python --version 2>&1))"
+}
+activate_env
 
 # 0) filtered data
 read -r UNSMOOTHED_DATA UNSMOOTHED_CONSTS < <(python -c "import yaml,sys; d=yaml.safe_load(open(sys.argv[1]))['dataset']; print(d['data_path'], d['normalization_consts_path'])" "${UNSMOOTHED_REF}")
