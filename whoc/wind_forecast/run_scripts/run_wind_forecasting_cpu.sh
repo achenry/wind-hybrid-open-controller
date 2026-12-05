@@ -56,7 +56,7 @@ module purge
 #eval "$(conda shell.bash hook)"
 ml anaconda3
 #eval "$(conda shell.bash hook)"
-conda activate wind_forecasting_env
+mamba activate wind_forecasting_env
 
 #mpirun -np $SLURM_NTASKS
 #--run_name baseline_forecasters --max_splits 30

@@ -52,7 +52,7 @@ module purge
 #eval "$(conda shell.bash hook)"
 ml anaconda3
 #eval "$(conda shell.bash hook)"
-conda activate wind_forecasting_env
+mamba activate wind_forecasting_env
 
 export NUMEXPR_MAX_THREADS=128
 

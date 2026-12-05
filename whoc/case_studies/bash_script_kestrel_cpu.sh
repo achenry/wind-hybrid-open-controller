@@ -23,7 +23,7 @@ if [ "${RUN_FLAGS}" = "none" ]; then RUN_FLAGS=""; fi
 
 module purge
 ml oneapi/2025.3.1 intel-oneapi-mpi/2021.17.2 anaconda3
-conda activate wind_forecasting_env
+mamba activate wind_forecasting_env
 # MPI for run_case_studies.py --multiprocessor mpi: Intel MPI launched by srun through Cray PMI2
 # (tested on Kestrel 2026-12-05). mpi4py in the env must be installed with these modules loaded.
 export I_MPI_PMI=pmi2
