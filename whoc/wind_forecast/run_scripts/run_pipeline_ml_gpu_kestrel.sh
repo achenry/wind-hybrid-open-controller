@@ -24,8 +24,10 @@
 #   4. processing   NOT here (CPU job): the case-study job ids are recorded for the CPU side's
 #                   run_pipeline_process_cases_kestrel.sh
 #
-# Only GPU jobs are submitted. The filtered parquet must already exist: create it on the CPU machine
-# with sbatch wind-forecasting/wind_forecasting/run_scripts/filter_wind_components_kestrel.sh
+# Only GPU jobs are submitted. The filtered parquet and the models' train/val/test split files must
+# already exist (otherwise each training job spends hours building them on its GPU node): the CPU
+# pipeline (run_pipeline_baselines_cpu_kestrel.sh, step 0b) builds them; this script stops with a list
+# of missing files if they are not there yet.
 #
 # "latest" means the newest checkpoint under <log_dir>/<project_name>_<model>; the generated configs
 # have a project_name ending in _fixes_lpf<T>s, so that folder only holds checkpoints from step 1.
@@ -98,7 +100,7 @@ submit() {  # submit <sbatch args...>; prints the job id
 JOBIDS_FILE=$(mktemp)
 trap 'rm -f "${JOBIDS_FILE}"' EXIT
 echo "=== 1) training (${MODELS[*]}) on ${TAG} data"
-FILTERED_DATA=1 NO_FILTER_JOB=1 FILTER_TIME_CONST=${FILTER_TIME_CONST} JOBIDS_FILE=${JOBIDS_FILE} WF_ROOT=${WF_ROOT} \
+FILTERED_DATA=1 NO_FILTER_JOB=1 REQUIRE_SPLITS=1 FILTER_TIME_CONST=${FILTER_TIME_CONST} JOBIDS_FILE=${JOBIDS_FILE} WF_ROOT=${WF_ROOT} \
     bash "${WF_ROOT}/wind_forecasting/run_scripts/train_scripts/train_latest_configs_kestrel.sh" "${MODELS[@]}"
 
 if [ "${TEST_RUN:-0}" = "1" ]; then

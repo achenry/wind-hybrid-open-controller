@@ -12,6 +12,8 @@
 # AWAKEN data (same data and result folders as run_pipeline_ml_gpu_kestrel.sh):
 #
 #   0. filtered data  wind-forecasting/.../filter_wind_components_kestrel.sh, standard node (only if the parquet is missing)
+#   0b. ML data       train/val/test split files for the GPU models (train_latest_configs_kestrel.sh
+#                     PREPARE_DATA=1: run_model.py --mode dataset, one CPU job per dataset variant)
 #   1. SVR config     copy of training_inputs_kestrel_awaken_pred_smoothed_svr.yaml with
 #                     data_path -> filtered parquet, normalization consts -> unsmoothed, and
 #                     run_name -> <run_name>_lpf<T>s (new Optuna study and new SVR model folder)
@@ -40,6 +42,7 @@
 #   CASE_IDS           case families for validation II [19 20 22]
 #   RUN_PERFECT0=0     do not submit case family 23 (perfect0) in step 1b
 #   SKIP_TUNING=1      skip step 2
+#   SKIP_ML_DATA=1     skip step 0b
 
 set -euo pipefail
 
@@ -114,6 +117,16 @@ if [ ! -f "${FILTERED_DATA}" ]; then
     echo "=== 0) filtering job ${FILTER_JID} -> ${FILTERED_DATA}"
 else
     echo "=== 0) filtered data exists: ${FILTERED_DATA}"
+fi
+
+# 0b) train/val/test split files for the GPU models (informer/autoformer/spacetimeformer share one
+#     dataset variant, TACTiS has its own): built here on CPU nodes so the GPU training jobs only load
+#     them. Skipped for variants whose files exist. SKIP_ML_DATA=1 skips this step.
+if [ "${SKIP_ML_DATA:-0}" != "1" ]; then
+    echo "=== 0b) GPU models' training data"
+    PREPARE_DATA=1 FILTERED_DATA=1 AFTER_JOB=${FILTER_JID} FILTER_TIME_CONST=${FILTER_TIME_CONST} WF_ROOT=${WF_ROOT} \
+        bash "${WF_ROOT}/wind_forecasting/run_scripts/train_scripts/train_latest_configs_kestrel.sh" \
+        || echo "WARNING: preparing the GPU models' data failed (see above); continuing with the baselines" >&2
 fi
 
 # 1) SVR config on the filtered data
