@@ -1,7 +1,7 @@
 #!/bin/bash
 #SBATCH --exclusive
 #SBATCH --mem=0
-#SBATCH --account=ssc
+#SBATCH --account=mppoc
 #SBATCH --nodes=16
 #SBATCH --ntasks-per-node=104
 #SBATCH --time=60:00:00
@@ -26,9 +26,9 @@ echo "amr-wind executable = $amr_exec"
 
 srun --distribution=cyclic:cyclic --cpu_bind=cores amr_wind $input_file
 
-if [ -d "/projects/ssc/ahenry/whoc/amr_precursors/post_processing_5" ]; then
-	rm -rf /projects/ssc/ahenry/whoc/amr_precursors/post_processing_5
+if [ -d "/projects/mppoc/ahenry/whoc/amr_precursors/post_processing_5" ]; then
+	rm -rf /projects/mppoc/ahenry/whoc/amr_precursors/post_processing_5
 fi
-mkdir /projects/ssc/ahenry/whoc/amr_precursors/post_processing_5
-mv ./post_processing/* /projects/ssc/ahenry/whoc/amr_precursors/post_processing_5
+mkdir /projects/mppoc/ahenry/whoc/amr_precursors/post_processing_5
+mv ./post_processing/* /projects/mppoc/ahenry/whoc/amr_precursors/post_processing_5
 

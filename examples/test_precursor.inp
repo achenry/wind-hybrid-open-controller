@@ -15,9 +15,9 @@ time.cfl                                 = 0.95        # CFL factor
 #.......................................#
 time.plot_interval                       = 10       # Steps between plot files
 time.checkpoint_interval                 = 4       # Steps between checkpoint files
-io.check_file                            = "/projects/ssc/ahenry/whoc/amr_precursors/output_files/chk"
-io.plot_file                             = "/projects/ssc/ahenry/whoc/amr_precursors/output_files/plt"
-ABL.bndry_file                           = "/projects/ssc/ahenry/whoc/amr_precursors/bndry_file.nc"
+io.check_file                            = "/projects/mppoc/ahenry/whoc/amr_precursors/output_files/chk"
+io.plot_file                             = "/projects/mppoc/ahenry/whoc/amr_precursors/output_files/plt"
+ABL.bndry_file                           = "/projects/mppoc/ahenry/whoc/amr_precursors/bndry_file.nc"
 ABL.bndry_io_mode                        = 0
 ABL.bndry_planes                         = ylo xlo
 ABL.bndry_output_start_time              = 72.0

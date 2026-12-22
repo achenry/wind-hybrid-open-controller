@@ -14,11 +14,11 @@ time.cfl              =   0.95               # CFL factor
 #            INPUT AND OUTPUT           #
 #.......................................#
 
-io.restart_file = "/projects/ssc/ahenry/whoc/amr_precursors/chk_0_14400"
+io.restart_file = "/projects/mppoc/ahenry/whoc/amr_precursors/chk_0_14400"
 time.plot_interval            =  360        # Steps between plot files
 time.checkpoint_interval      =  360        # Steps between checkpoint files
-#io.check_file                            = "/projects/ssc/ahenry/whoc/amr_controlled/chk_0_"
-#io.plot_file                             = "/projects/ssc/ahenry/whoc/amr_controlled/plt_0_"
+#io.check_file                            = "/projects/mppoc/ahenry/whoc/amr_controlled/chk_0_"
+#io.plot_file                             = "/projects/mppoc/ahenry/whoc/amr_controlled/plt_0_"
 
 #¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨¨#
 #               PHYSICS                 #
@@ -42,12 +42,12 @@ CoriolisForcing.latitude = 41.3
 
 ABLForcing.abl_forcing_height = 90
 # QUESTION do we need velocity timetable for controlled simulation??
-ABLForcing.velocity_timetable = "/projects/ssc/ahenry/whoc/floris_case_studies/wind_field_data/raw_data/abl_velocity_timetable_0.txt"
+ABLForcing.velocity_timetable = "/projects/mppoc/ahenry/whoc/floris_case_studies/wind_field_data/raw_data/abl_velocity_timetable_0.txt"
 # Note: the use of forcing timetable does not depend on velocity timetable;
 # however, if a precursor uses velocity timetable, force timetable is
 # recommended for subsequent simulations
 BodyForce.type = uniform_timetable
-BodyForce.uniform_timetable_file = "/projects/ssc/ahenry/whoc/floris_case_studies/wind_field_data/raw_data/abl_forces_0.txt"
+BodyForce.uniform_timetable_file = "/projects/mppoc/ahenry/whoc/floris_case_studies/wind_field_data/raw_data/abl_forces_0.txt"
 
 # Atmospheric boundary layer
 ABL.temperature_heights = 650.0 750.0 1000.0
@@ -56,7 +56,7 @@ ABL.temperature_values = 300.0 308.0 308.75
 ABL.kappa = .41
 ABL.surface_roughness_z0 = 0.15
 
-ABL.bndry_file = "/projects/ssc/ahenry/whoc/amr_precursors/bndry_files_0_"
+ABL.bndry_file = "/projects/mppoc/ahenry/whoc/amr_precursors/bndry_files_0_"
 ABL.bndry_io_mode = 1
 # ABL.bndry_planes = ylo xlo
 # ABL.bndry_output_start_time = 7200.0
