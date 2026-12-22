@@ -83,6 +83,9 @@ cmd=(sbatch "${DEP[@]}" --job-name="${JOB_NAME}" --time=24:00:00
      bash_script_kestrel_cpu.sh "${MODEL_CONFIG}"
      -ps -rps -ras -cgs "${CGS}"
      -co "use_lut_filtered_wind_mag=false" -co "model_checkpoint=latest")
+LOG_DIR=${PIPELINE_LOG_DIR:-${CASE_SAVE_DIR%/}/slurm_logs}
+mkdir -p "${LOG_DIR}"
+cmd=("${cmd[0]}" --output="${LOG_DIR}/%x_%j.out" "${cmd[@]:1}")
 
 cd "${WHOC_ROOT}/whoc/case_studies"
 if [ "${DRY_RUN:-0}" = "1" ]; then
@@ -90,4 +93,5 @@ if [ "${DRY_RUN:-0}" = "1" ]; then
 else
     jid=$("${cmd[0]}" --parsable "${cmd[@]:1}")
     echo "=== processing job ${jid} (case families ${PROCESS_CASE_IDS}) after: ${WAIT_FOR[*]:-nothing} -> ${CASE_SAVE_DIR}"
+    echo "    log: ${LOG_DIR}/${JOB_NAME}_${jid}.out"
 fi

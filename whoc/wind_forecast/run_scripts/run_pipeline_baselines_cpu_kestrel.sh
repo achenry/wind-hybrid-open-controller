@@ -59,6 +59,8 @@ FILTER_TIME_CONST=${FILTER_TIME_CONST:-30}
 TAG=lpf${FILTER_TIME_CONST}s
 VAL_SAVE_DIR=${VAL_SAVE_DIR:-/projects/awaken/ahenry/wind_forecasting/logging/${TAG}}
 CASE_SAVE_DIR=${CASE_SAVE_DIR:-/projects/awaken/ahenry/whoc/floris_case_studies_${TAG}/}
+PIPELINE_LOG_DIR=${PIPELINE_LOG_DIR:-${VAL_SAVE_DIR}/slurm_logs}   # every submitted job logs here as <job-name>_<jobid>.out
+export PIPELINE_LOG_DIR
 CASE_IDS=${CASE_IDS:-"19 20 22"}   # 23 (perfect0) is submitted separately, at the start (step 1b)
 CGS='10,32,566,578,636,645,646,660,664,666,672,673,674,677,679,683,685,710,719,742,745,746,752,753,759,760,777,779,1010,1180'
 FIX_BRANCH=fix/critical-forecasting-bugs
@@ -76,14 +78,18 @@ for repo in "${WF_ROOT}" "${WHOC_ROOT}"; do
         exit 1
     fi
 done
-mkdir -p "${VAL_SAVE_DIR}" "${CASE_SAVE_DIR}" "${OUT_CFG_DIR}"
+mkdir -p "${VAL_SAVE_DIR}" "${CASE_SAVE_DIR}" "${PIPELINE_LOG_DIR}" "${OUT_CFG_DIR}"
 
-submit() {  # submit <sbatch args...>; prints the job id
+submit() {  # submit <sbatch args...>; prints the job id, reports the job's log file on stderr
+    local name="" a jid
+    for a in "$@"; do case "$a" in --job-name=*) name=${a#--job-name=} ;; esac; done
     if [ "${DRY_RUN:-0}" = "1" ]; then
-        printf 'DRY_RUN: (cd %q &&' "$PWD" >&2; printf ' %q' sbatch "$@" >&2; echo ")" >&2
+        printf 'DRY_RUN: (cd %q &&' "$PWD" >&2; printf ' %q' sbatch --output="${PIPELINE_LOG_DIR}/%x_%j.out" "$@" >&2; echo ")" >&2
         echo "DRYRUN_$RANDOM"
     else
-        sbatch --parsable "$@"
+        jid=$(sbatch --parsable --output="${PIPELINE_LOG_DIR}/%x_%j.out" "$@")
+        echo "    log: ${PIPELINE_LOG_DIR}/${name}_${jid}.out" >&2
+        echo "${jid}"
     fi
 }
 dep() { [ -n "$2" ] && echo "--dependency=$1:$2"; }  # dep afterok <jid> -> --dependency=... (or nothing)
@@ -111,7 +117,7 @@ read -r UNSMOOTHED_DATA UNSMOOTHED_CONSTS < <(python -c "import yaml,sys; d=yaml
 FILTERED_DATA=$(python "${FILTER_SCRIPT}" --input "${UNSMOOTHED_DATA}" --time_const "${FILTER_TIME_CONST}" --print_output_path)
 FILTER_JID=""
 if [ ! -f "${FILTERED_DATA}" ]; then
-    FILTER_JID=$(submit --job-name="filter_wind_${TAG}" --output="${OUT_CFG_DIR}/filter_wind_%j.out" \
+    FILTER_JID=$(submit --job-name="filter_wind_${TAG}" \
         --export="ALL,WF_ROOT=${WF_ROOT},INPUT=${UNSMOOTHED_DATA},OUTPUT=${FILTERED_DATA}" \
         "${WF_ROOT}/wind_forecasting/run_scripts/filter_wind_components_kestrel.sh" "${FILTER_TIME_CONST}")
     echo "=== 0) filtering job ${FILTER_JID} -> ${FILTERED_DATA}"

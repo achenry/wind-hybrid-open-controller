@@ -53,6 +53,7 @@
 #   FILTER_TIME_CONST  low-pass filter time constant in s   [30]
 #   VAL_PARTITION      validation I/II partition           [gpu-h100l]
 #   GPUS_ALL, GPUS_<MODEL>, TRAIN_PARTITION  passed through to train_latest_configs_kestrel.sh
+#   PIPELINE_LOG_DIR   Slurm logs of every submitted job          [<VAL_SAVE_DIR>/slurm_logs]
 #   VAL_SAVE_DIR       validation I results                [/projects/awaken/ahenry/wind_forecasting/logging/lpf<T>s]
 #   CASE_SAVE_DIR      validation II results               [/projects/awaken/ahenry/whoc/floris_case_studies_lpf<T>s/]
 #   CKPT_LOG_DIR, EXTRACT_SCRIPT  passed through to train_latest_configs_kestrel.sh
@@ -72,6 +73,8 @@ FILTER_TIME_CONST=${FILTER_TIME_CONST:-30}
 TAG=lpf${FILTER_TIME_CONST}s
 VAL_SAVE_DIR=${VAL_SAVE_DIR:-/projects/awaken/ahenry/wind_forecasting/logging/${TAG}}
 CASE_SAVE_DIR=${CASE_SAVE_DIR:-/projects/awaken/ahenry/whoc/floris_case_studies_${TAG}/}
+PIPELINE_LOG_DIR=${PIPELINE_LOG_DIR:-${VAL_SAVE_DIR}/slurm_logs}   # every submitted job logs here as <job-name>_<jobid>.out
+export PIPELINE_LOG_DIR
 FIX_BRANCH=fix/critical-forecasting-bugs
 MODELS=("$@")
 [ ${#MODELS[@]} -eq 0 ] && MODELS=(informer autoformer spacetimeformer tactis)
@@ -85,14 +88,18 @@ for repo in "${WF_ROOT}" "${WHOC_ROOT}"; do
         exit 1
     fi
 done
-mkdir -p "${VAL_SAVE_DIR}" "${CASE_SAVE_DIR}"
+mkdir -p "${VAL_SAVE_DIR}" "${CASE_SAVE_DIR}" "${PIPELINE_LOG_DIR}"
 
-submit() {  # submit <sbatch args...>; prints the job id
+submit() {  # submit <sbatch args...>; prints the job id, reports the job's log file on stderr
+    local name="" a jid
+    for a in "$@"; do case "$a" in --job-name=*) name=${a#--job-name=} ;; esac; done
     if [ "${DRY_RUN:-0}" = "1" ]; then
-        printf 'DRY_RUN: (cd %q &&' "$PWD" >&2; printf ' %q' sbatch "$@" >&2; echo ")" >&2
+        printf 'DRY_RUN: (cd %q &&' "$PWD" >&2; printf ' %q' sbatch --output="${PIPELINE_LOG_DIR}/%x_%j.out" "$@" >&2; echo ")" >&2
         echo "DRYRUN_$RANDOM"
     else
-        sbatch --parsable "$@"
+        jid=$(sbatch --parsable --output="${PIPELINE_LOG_DIR}/%x_%j.out" "$@")
+        echo "    log: ${PIPELINE_LOG_DIR}/${name}_${jid}.out" >&2
+        echo "${jid}"
     fi
 }
 
