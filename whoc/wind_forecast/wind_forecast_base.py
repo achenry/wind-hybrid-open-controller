@@ -6,7 +6,7 @@ import datetime
 from datetime import timedelta, datetime
 import time
 import re
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, wait, FIRST_EXCEPTION
 import multiprocessing as mp
 from memory_profiler import profile
 from functools import partial
@@ -34,6 +34,7 @@ from optuna.pruners import (
     SuccessiveHalvingPruner,
     NopPruner,
 )
+from optuna.exceptions import TrialPruned
 from optuna.trial import TrialState  # Added for checking trial status
 from optuna.study import MaxTrialsCallback
 from wind_forecasting.tuning.utils.optuna_utils import OptunaSamplerPrunerPersistence
@@ -231,8 +232,8 @@ class WindForecast:
                     max_workers=max_cpus, mp_context=mp.get_context("spawn")
                 )
 
-            with executor as ex:
-                futures = [
+            def submit_all(ex):
+                return [
                     ex.submit(
                         self._compute_output_score,
                         output=output,
@@ -241,7 +242,40 @@ class WindForecast:
                     )
                     for output in self.outputs
                 ]
-                scores = [fut.result() for fut in futures]
+
+            if multiprocessor == "mpi":
+                with executor as ex:
+                    scores = [fut.result() for fut in submit_all(ex)]
+            else:
+                # SVR.fit has no iteration limit by default and some hyperparameter combinations
+                # (e.g. poly/sigmoid kernels, small epsilon, large C) practically never converge, so a
+                # trial waiting for its slowest output would hang silently. Prune the trial after
+                # trial_timeout_s (config optuna.trial_timeout_s) and kill its worker processes.
+                trial_timeout = (
+                    (self.kwargs.get("model_config") or {})
+                    .get("optuna", {})
+                    .get("trial_timeout_s", 3600)
+                )
+                finished = False
+                try:
+                    futures = submit_all(executor)
+                    _, not_done = wait(futures, timeout=trial_timeout, return_when=FIRST_EXCEPTION)
+                    if not_done:
+                        logging.warning(
+                            f"Trial {trial.number}: {len(not_done)} of {len(futures)} outputs not finished "
+                            f"after {trial_timeout} s with params {params}; pruning trial."
+                        )
+                        raise TrialPruned(f"Trial exceeded {trial_timeout} s")
+                    scores = [fut.result() for fut in futures]
+                    finished = True
+                finally:
+                    if finished:
+                        executor.shutdown(wait=True)
+                    else:
+                        procs = list((getattr(executor, "_processes", None) or {}).values())
+                        executor.shutdown(wait=False, cancel_futures=True)
+                        for proc in procs:
+                            proc.terminate()
         else:
             logging.info(f"Starting Sequential Executor in _tuning_objective with {1} workers")
             scores = []
