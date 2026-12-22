@@ -1,6 +1,6 @@
 #!/bin/bash
 #SBATCH --job-name=perfect_scan
-#SBATCH --account=ssc
+#SBATCH --account=mppoc
 #SBATCH --partition=standard
 #SBATCH --time=00:15:00
 #SBATCH --nodes=1

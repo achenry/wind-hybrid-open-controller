@@ -1,6 +1,6 @@
 #!/bin/bash
 #SBATCH --job-name=pipeline_ml_gpu
-#SBATCH --account=ssc
+#SBATCH --account=mppoc
 #SBATCH --partition=gpu-h100s
 #SBATCH --gres=gpu:1
 #SBATCH --time=00:30:00

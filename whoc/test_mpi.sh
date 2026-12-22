@@ -5,10 +5,10 @@
 ##SBATCH --exclusive
 #SBATCH --nodes=1
 #SBATCH --ntasks-per-node=104
-#SBATCH --account=ssc
+#SBATCH --account=mppoc
 #SBATCH --partition=debug
 
-# salloc --account=ssc --time=01:00:00 --partition=debug --nodes=1 --ntasks-per-node=104
+# salloc --account=mppoc --time=01:00:00 --partition=debug --nodes=1 --ntasks-per-node=104
 module purge
 ml oneapi/2025.3.1 intel-oneapi-mpi/2021.17.2
 ml anaconda3
