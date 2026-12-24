@@ -582,7 +582,7 @@ if __name__ == "__main__":
                             lambda sub_df: sub_df[
                                 sub_df["Time"].between(
                                     max_ctx_time,
-                                    min_stop_time_per_seed.iloc[sub_df.name[2]],
+                                    min_stop_time_per_seed.loc[sub_df.name[2]],
                                     inclusive="both",
                                 )
                             ]
@@ -1980,30 +1980,12 @@ if __name__ == "__main__":
             ):
                 generate_outputs(agg_df, args.save_dir)
 
-            if (
-                case_families.index("baseline_controllers_perfect_forecaster_flasc")
-                in args.case_ids
-                or case_families.index("baseline_controllers_perfect_forecaster_awaken")
-                in args.case_ids
-            ):
-                if (
-                    case_families.index("baseline_controllers_preview_flasc_perfect")
-                    in args.case_ids
-                ):
-                    mpc_df = agg_df.loc[
-                        agg_df.index.get_level_values("CaseFamily")
-                        == "baseline_controllers_preview_flasc_perfect",
-                        :,
-                    ]
-                elif (
-                    case_families.index("baseline_controllers_perfect_forecaster_awaken")
-                    in args.case_ids
-                ):
-                    mpc_df = agg_df.loc[
-                        agg_df.index.get_level_values("CaseFamily")
-                        == "baseline_controllers_perfect_forecaster_awaken",
-                        :,
-                    ]
+            if case_families.index("baseline_controllers_perfect_forecaster_awaken") in args.case_ids:
+                mpc_df = agg_df.loc[
+                    agg_df.index.get_level_values("CaseFamily")
+                    == "baseline_controllers_perfect_forecaster_awaken",
+                    :,
+                ]
 
                 config_cols = ["wind_forecast_class", "prediction_timedelta"]
 
