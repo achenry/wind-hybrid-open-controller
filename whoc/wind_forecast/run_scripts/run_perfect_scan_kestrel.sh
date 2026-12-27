@@ -53,7 +53,7 @@ for t in ${PRED_TIMES}; do
          --export="ALL,CASE_IDS=22,SAVE_DIR=${save_dir}"
          bash_script_kestrel_cpu.sh "${MODEL_CONFIG}"
          -ps -rps -ras -cgs "${CGS}"
-         -co "model_config_path=${MODEL_CONFIG}" -co "use_lut_filtered_wind_mag=false" -co "prediction_timedelta=${t}")
+         -co "model_config_path=${MODEL_CONFIG}" -co "use_lut_filtered_wind_mag=false" -co "use_lut_filtered_wind_dir=false" -co "prediction_timedelta=${t}")
     if [ "${DRY_RUN:-0}" = "1" ]; then
         printf 'DRY_RUN: (cd %q &&' "$PWD"; printf ' %q' "${cmd[@]}"; echo ")"
         continue
