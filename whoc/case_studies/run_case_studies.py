@@ -2011,8 +2011,12 @@ if __name__ == "__main__":
                 forecasters_df = mpc_df.loc[mpc_df["wind_forecast_class"] != "PerfectForecast", :]
                 perfect_df = mpc_df.loc[mpc_df["wind_forecast_class"] == "PerfectForecast", :]
 
+                # Kalman-vs-perfect comparison: only possible if the family contains both kinds of forecaster
+                # (the perfect-forecast scan contains PerfectForecast cases only)
                 if (
-                    "prediction_timedelta" in forecasters_df.columns
+                    not forecasters_df.empty
+                    and not perfect_df.empty
+                    and "prediction_timedelta" in forecasters_df.columns
                     and "prediction_timedelta" in perfect_df.columns
                 ):
                     merged_df = forecasters_df.merge(
@@ -2020,14 +2024,17 @@ if __name__ == "__main__":
                         on=["CaseFamily", "prediction_timedelta"],
                         suffixes=("_kalman", "_perfect"),
                     )
+                    merged_df["power_ratio"] = (
+                        merged_df["FarmPower_kalman", "mean"]
+                        / merged_df["FarmPower_perfect", "mean"]
+                    ) * 100
 
-                merged_df["power_ratio"] = (
-                    merged_df["FarmPowerMean_kalman", "mean"]
-                    / merged_df["FarmPowerMean_perfect", "mean"]
-                ) * 100
+                    plot_df = merged_df[["prediction_timedelta", "power_ratio"]]
 
-                plot_df = merged_df[["prediction_timedelta", "power_ratio"]]
-
-                # Display the prepared data (for debugging)
-                print(plot_df.head())
-                plot_power_increase_vs_prediction_time(plot_df, args.save_dir)
+                    # Display the prepared data (for debugging)
+                    print(plot_df.head())
+                    plot_power_increase_vs_prediction_time(plot_df, args.save_dir)
+                else:
+                    logging.info(
+                        "Skipping forecaster-vs-perfect power ratio: no non-perfect forecasters in this case family."
+                    )
