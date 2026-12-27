@@ -19,7 +19,7 @@
 #
 # Environment variables (defaults in brackets):
 #   WF_ROOT, WHOC_ROOT, FILTER_TIME_CONST  as in the pipelines
-#   PRED_TIMES       prediction times in s                     ["30 45 60 75 90 105 120 135 150 165 180"]
+#   PRED_TIMES       prediction times in s                     ["0 30 45 60 75 90 105 120 135 150 165 180"]
 #   MODEL_CONFIG     config on the filtered data (only its data is read) [generated lpf<T>s SVR config]
 #   SCAN_SAVE_ROOT   [/projects/awaken/ahenry/whoc/floris_case_studies_lpf<T>s_perfect_scan]
 #   SCAN_TIME        per-job time limit [1-00:00:00] (standby QOS maximum)
@@ -35,7 +35,7 @@ WF_ROOT=${WF_ROOT:-$HOME/toolboxes/wind_forecasting_env/wind-forecasting}
 WHOC_ROOT=${WHOC_ROOT:-$HOME/toolboxes/wind_forecasting_env/wind-hybrid-open-controller}
 FILTER_TIME_CONST=${FILTER_TIME_CONST:-30}
 TAG=lpf${FILTER_TIME_CONST}s
-PRED_TIMES=${PRED_TIMES:-"30 45 60 75 90 105 120 135 150 165 180"}
+PRED_TIMES=${PRED_TIMES:-"0 30 45 60 75 90 105 120 135 150 165 180"}
 MODEL_CONFIG=${MODEL_CONFIG:-${WF_ROOT}/config/training/kestrel_fixes/training_inputs_kestrel_awaken_pred_svr_${TAG}.yaml}
 SCAN_SAVE_ROOT=${SCAN_SAVE_ROOT:-/projects/awaken/ahenry/whoc/floris_case_studies_${TAG}_perfect_scan}
 SCAN_TIME=${SCAN_TIME:-1-00:00:00}
