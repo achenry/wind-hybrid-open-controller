@@ -46,7 +46,7 @@ case_studies = {
         },
         "controller_dt": {"group": 0, "vals": [60]},
         "use_filtered_wind_dir": {"group": 0, "vals": [True]},
-        "use_lut_filtered_wind_dir": {"group": 0, "vals": [True]},
+        "use_lut_filtered_wind_dir": {"group": 0, "vals": [False]},
         "simulation_dt": {"group": 0, "vals": [60]},
         "floris_input_file": {"group": 0, "vals": ["../../examples/inputs/smarteole_farm.yaml"]},
         "uncertain": {"group": 2, "vals": [True]},
@@ -283,7 +283,7 @@ case_studies = {
     "baseline_controllers_perfect_forecaster_flasc": {
         "controller_dt": {"group": 0, "vals": [60]},
         "use_filtered_wind_dir": {"group": 0, "vals": [True]},
-        "use_lut_filtered_wind_dir": {"group": 0, "vals": [True]},
+        "use_lut_filtered_wind_dir": {"group": 0, "vals": [False]},
         "simulation_dt": {"group": 0, "vals": [60]},
         "floris_input_file": {"group": 0, "vals": ["../../examples/inputs/smarteole_farm.yaml"]},
         "yaw_limits": {"group": 0, "vals": ["-15,15"]},
@@ -679,7 +679,7 @@ case_studies = {
             "vals": ["LookupBasedWakeSteeringController", "GreedyController"],
         },
         "use_filtered_wind_dir": {"group": 1, "vals": [True, True]},
-        "use_lut_filtered_wind_dir": {"group": 1, "vals": [True, True]},
+        "use_lut_filtered_wind_dir": {"group": 1, "vals": [False, False]},
         "floris_input_file": {
             "group": 0,
             "vals": [
