@@ -38,7 +38,8 @@ WF_ROOT=${WF_ROOT:-$HOME/toolboxes/wind_forecasting_env/wind-forecasting}
 WHOC_ROOT=${WHOC_ROOT:-$HOME/toolboxes/wind_forecasting_env/wind-hybrid-open-controller}
 FILTER_TIME_CONST=${FILTER_TIME_CONST:-30}
 TAG=lpf${FILTER_TIME_CONST}s
-CASE_SAVE_DIR=${CASE_SAVE_DIR:-/projects/awaken/ahenry/whoc/floris_case_studies_${TAG}/}
+if [ "${PREDICTION_LENGTH:-30}/${CONTEXT_LENGTH:-600}/${RESAMPLE_FREQ:-30}" = "60/1200/15" ]; then RES_TAG=${TAG}; else RES_TAG=${TAG}_pred${PREDICTION_LENGTH:-30}s_ctx${CONTEXT_LENGTH:-600}s_f${RESAMPLE_FREQ:-30}s; fi   # result folders per model settings
+CASE_SAVE_DIR=${CASE_SAVE_DIR:-/projects/awaken/ahenry/whoc/floris_case_studies_${RES_TAG}/}
 PROCESS_CASE_IDS=${PROCESS_CASE_IDS:-"15 16 17 18 19 20 22 23"}
 MODEL_CONFIG=${MODEL_CONFIG:-${WF_ROOT}/config/training/kestrel_fixes/training_inputs_kestrel_awaken_pred_svr_${TAG}.yaml}
 CGS='10,32,566,578,636,645,646,660,664,666,672,673,674,677,679,683,685,710,719,742,745,746,752,753,759,760,777,779,1010,1180'

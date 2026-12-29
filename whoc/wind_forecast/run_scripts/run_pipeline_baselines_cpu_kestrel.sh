@@ -43,6 +43,10 @@
 #   RUN_PERFECT0=0     do not submit case family 23 (perfect0) in step 1b
 #   SKIP_TUNING=1      skip step 2
 #   SKIP_ML_DATA=1     skip step 0b
+#   PREDICTION_LENGTH, CONTEXT_LENGTH, RESAMPLE_FREQ  model horizon, context and step in seconds [30, 600, 30]; used
+#                      for the SVR config (step 1) and the GPU models' splits (step 0b), same as train_latest_configs_kestrel.sh.
+#                      Non-60/1200/15 settings add _pred<P>s_ctx<C>s_f<F>s to the SVR run_name (new study and model folder).
+#                      The case studies' prediction_timedelta (60 s) is reset to the model horizon (30 s) automatically.
 
 set -euo pipefail
 
@@ -56,9 +60,11 @@ fi
 WF_ROOT=${WF_ROOT:-$HOME/toolboxes/wind_forecasting_env/wind-forecasting}
 WHOC_ROOT=${WHOC_ROOT:-$HOME/toolboxes/wind_forecasting_env/wind-hybrid-open-controller}
 FILTER_TIME_CONST=${FILTER_TIME_CONST:-30}
+export PREDICTION_LENGTH=${PREDICTION_LENGTH:-30} CONTEXT_LENGTH=${CONTEXT_LENGTH:-600} RESAMPLE_FREQ=${RESAMPLE_FREQ:-30}
 TAG=lpf${FILTER_TIME_CONST}s
-VAL_SAVE_DIR=${VAL_SAVE_DIR:-/projects/awaken/ahenry/wind_forecasting/logging/${TAG}}
-CASE_SAVE_DIR=${CASE_SAVE_DIR:-/projects/awaken/ahenry/whoc/floris_case_studies_${TAG}/}
+if [ "${PREDICTION_LENGTH:-30}/${CONTEXT_LENGTH:-600}/${RESAMPLE_FREQ:-30}" = "60/1200/15" ]; then RES_TAG=${TAG}; else RES_TAG=${TAG}_pred${PREDICTION_LENGTH:-30}s_ctx${CONTEXT_LENGTH:-600}s_f${RESAMPLE_FREQ:-30}s; fi   # result folders per model settings
+VAL_SAVE_DIR=${VAL_SAVE_DIR:-/projects/awaken/ahenry/wind_forecasting/logging/${RES_TAG}}
+CASE_SAVE_DIR=${CASE_SAVE_DIR:-/projects/awaken/ahenry/whoc/floris_case_studies_${RES_TAG}/}
 PIPELINE_LOG_DIR=${PIPELINE_LOG_DIR:-${VAL_SAVE_DIR}/slurm_logs}   # every submitted job logs here as <job-name>_<jobid>.out
 export PIPELINE_LOG_DIR
 CASE_IDS=${CASE_IDS:-"19 20 22"}   # 23 (perfect0) is submitted separately, at the start (step 1b)
@@ -136,10 +142,19 @@ if [ "${SKIP_ML_DATA:-0}" != "1" ]; then
 fi
 
 # 1) SVR config on the filtered data
-python - "${SVR_SRC}" "${SVR_CFG}" "${FILTERED_DATA}" "${UNSMOOTHED_CONSTS}" "${TAG}" <<'EOF'
+python - "${SVR_SRC}" "${SVR_CFG}" "${FILTERED_DATA}" "${UNSMOOTHED_CONSTS}" "${TAG}" "${PREDICTION_LENGTH}" "${CONTEXT_LENGTH}" "${RESAMPLE_FREQ}" <<'EOF'
 import sys, yaml
-src_path, out_path, data_path, consts_path, tag = sys.argv[1:]
+src_path, out_path, data_path, consts_path, tag, pred, ctx, freq = sys.argv[1:]
+pred, ctx, freq = int(pred), int(ctx), int(freq)
+assert pred % freq == 0 and ctx % freq == 0, "prediction/context length must be multiples of the step"
 cfg = yaml.safe_load(open(src_path))
+cfg["dataset"]["prediction_length"] = pred
+cfg["dataset"]["context_length"] = ctx
+cfg["dataset"]["resample_freq"] = f"{freq}s"
+if "optuna" in cfg:
+    cfg["optuna"]["resample_freq_choices"] = [freq]
+if (pred, ctx, freq) != (60, 1200, 15):
+    tag = f"{tag}_pred{pred}s_ctx{ctx}s_f{freq}s"
 cfg["dataset"]["data_path"] = data_path
 cfg["dataset"]["normalization_consts_path"] = consts_path
 cfg["experiment"]["run_name"] = f"{cfg['experiment']['run_name']}_{tag}"

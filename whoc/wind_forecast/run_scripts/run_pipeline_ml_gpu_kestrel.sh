@@ -53,6 +53,9 @@
 #   FILTER_TIME_CONST  low-pass filter time constant in s   [30]
 #   VAL_PARTITION      validation I/II partition           [gpu-h100l]
 #   GPUS_ALL, GPUS_<MODEL>, TRAIN_PARTITION  passed through to train_latest_configs_kestrel.sh
+#   PREDICTION_LENGTH, CONTEXT_LENGTH, RESAMPLE_FREQ [30, 600, 30 s], TUNE [1], TUNE_TIME [96:00:00], TUNE_WORKERS [4],
+#                      TUNE_PARTITION, USE_TUNED: passed through; each model is tuned first (4 Optuna workers on 4 GPUs),
+#                      then trained with the tuned parameters; validation waits for the training job
 #   PIPELINE_LOG_DIR   Slurm logs of every submitted job          [<VAL_SAVE_DIR>/slurm_logs]
 #   VAL_SAVE_DIR       validation I results                [/projects/awaken/ahenry/wind_forecasting/logging/lpf<T>s]
 #   CASE_SAVE_DIR      validation II results               [/projects/awaken/ahenry/whoc/floris_case_studies_lpf<T>s/]
@@ -71,8 +74,9 @@ WF_ROOT=${WF_ROOT:-$HOME/toolboxes/wind_forecasting_env/wind-forecasting}
 WHOC_ROOT=${WHOC_ROOT:-$HOME/toolboxes/wind_forecasting_env/wind-hybrid-open-controller}
 FILTER_TIME_CONST=${FILTER_TIME_CONST:-30}
 TAG=lpf${FILTER_TIME_CONST}s
-VAL_SAVE_DIR=${VAL_SAVE_DIR:-/projects/awaken/ahenry/wind_forecasting/logging/${TAG}}
-CASE_SAVE_DIR=${CASE_SAVE_DIR:-/projects/awaken/ahenry/whoc/floris_case_studies_${TAG}/}
+if [ "${PREDICTION_LENGTH:-30}/${CONTEXT_LENGTH:-600}/${RESAMPLE_FREQ:-30}" = "60/1200/15" ]; then RES_TAG=${TAG}; else RES_TAG=${TAG}_pred${PREDICTION_LENGTH:-30}s_ctx${CONTEXT_LENGTH:-600}s_f${RESAMPLE_FREQ:-30}s; fi   # result folders per model settings
+VAL_SAVE_DIR=${VAL_SAVE_DIR:-/projects/awaken/ahenry/wind_forecasting/logging/${RES_TAG}}
+CASE_SAVE_DIR=${CASE_SAVE_DIR:-/projects/awaken/ahenry/whoc/floris_case_studies_${RES_TAG}/}
 PIPELINE_LOG_DIR=${PIPELINE_LOG_DIR:-${VAL_SAVE_DIR}/slurm_logs}   # every submitted job logs here as <job-name>_<jobid>.out
 export PIPELINE_LOG_DIR
 FIX_BRANCH=fix/critical-forecasting-bugs
